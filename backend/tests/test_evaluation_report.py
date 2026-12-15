@@ -153,6 +153,9 @@ def test_vlm_consistency_warnings(tmp_path: Path) -> None:
         ("Sans apparentes fissures ou dégradations notables.", 0, 2),
         ("Des fissures sont visibles, mais pas de nid-de-poule.", 1, 1),
         ("Aucune dégradation. Plus loin, une fissure.", 1, 1),  # la négation s'arrête au point
+        # description réelle de Qwen2.5-VL : « trou » doit compter, « trouve » non
+        ("Il y a un grand trou dans le revêtement. On le trouve au centre.", 1, 0),
+        ("Des crevasses et des dégâts sont visibles.", 2, 0),
     ],
 )
 def test_damage_mentions_handles_negations(text: str, affirmed: int, negated: int) -> None:

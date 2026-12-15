@@ -32,7 +32,15 @@ DAMAGE_WORDS = (
     "pothole",
     "orniere",
     "affaissement",
+    # termes courants employés par les VLM (« grand trou », « crevasses », « dégâts »)
+    "crevass",
+    "degat",
+    "fente",
+    "cassure",
+    "craquel",
 )
+# Mots courts comparés en entier (« trou » ne doit pas reconnaître « trouve »)
+DAMAGE_EXACT_WORDS = frozenset({"trou", "trous", "hole", "holes"})
 GOOD_CONDITION_WORDS = (
     "aucune degradation",
     "bon etat",
@@ -53,7 +61,10 @@ def damage_mentions(text: str) -> tuple[int, int]:
     for clause in re.split(r"[.;:!?,]", text):
         words = clause.split()
         for position, word in enumerate(words):
-            if not any(word.startswith(damage) for damage in DAMAGE_WORDS):
+            is_damage = word in DAMAGE_EXACT_WORDS or any(
+                word.startswith(damage) for damage in DAMAGE_WORDS
+            )
+            if not is_damage:
                 continue
             before = words[max(0, position - NEGATION_WINDOW) : position]
             if any(w in NEGATION_WORDS for w in before):

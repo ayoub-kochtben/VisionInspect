@@ -13,9 +13,9 @@ knowledge base, checks the overall consistency and produces an HTML/PDF report.
 
 ## Demo
 
-Full run on a real RDD2022 photo (Japan), with YOLO and Qwen running locally: upload → the
-5 agents → annotated result (alligator cracking and pothole, both critical) → recommended actions
-and the technical documents they are based on.
+Full run on a real street photo, with YOLO and Qwen running locally: upload → the 5 agents →
+annotated result (longitudinal crack, high severity, located by the vision model) → recommended
+action and the technical document it is based on.
 
 ![Demo: upload, analysis by the 5 agents, result](docs/screenshots/demo.gif)
 
