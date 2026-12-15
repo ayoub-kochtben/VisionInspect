@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 from ultralytics import YOLO  # import volontairement au niveau module (ImportError géré)
 
@@ -15,7 +17,7 @@ class YoloDetector:
     def __init__(self, weights_path: str, conf_threshold: float = 0.35) -> None:
         self.model = YOLO(weights_path)
         self.conf_threshold = conf_threshold
-        self.name = f"yolo:{weights_path.rsplit('/', 1)[-1]}"
+        self.name = f"yolo:{Path(weights_path).name}"
 
     def _map_label(self, raw: str) -> str:
         return RDD2022_CLASSES.get(raw, raw.lower().replace(" ", "_"))
