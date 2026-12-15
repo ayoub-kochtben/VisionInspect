@@ -221,8 +221,15 @@ def test_rag_agent_feedback_in_prompt(retriever: Retriever, tmp_path: Path) -> N
     state["evaluation"] = {
         "valid": False,
         "target": "rag",
-        "issues": [{"check": "citations", "message": "source absente", "target": "rag",
-                    "anomaly_id": "A1", "blocking": True}],
+        "issues": [
+            {
+                "check": "citations",
+                "message": "source absente",
+                "target": "rag",
+                "anomaly_id": "A1",
+                "blocking": True,
+            }
+        ],
     }
     llm = ScriptedLLM({"action": "Réparer", "sources": [1]})
     RagAgent(retriever, llm)(state)

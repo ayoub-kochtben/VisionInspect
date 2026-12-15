@@ -41,8 +41,14 @@ def base_state(tmp_path: Path, anomalies: list[Anomaly]) -> InspectionState:
         anomalies=anomalies,
         references={a.id: [ref] for a in anomalies},
         recommendations=[
-            {"anomaly_id": a.id, "action": "Réparer", "priority": 2, "sources": ["fiche.md"],
-             "quote": "Gravité élevée : réparer vite.", "grounded": True}
+            {
+                "anomaly_id": a.id,
+                "action": "Réparer",
+                "priority": 2,
+                "sources": ["fiche.md"],
+                "quote": "Gravité élevée : réparer vite.",
+                "grounded": True,
+            }
             for a in anomalies
         ],
         image_description="Chaussée avec un nid-de-poule visible.",
@@ -226,7 +232,9 @@ def test_graph_loops_back_twice_then_reports_low_confidence(
     def always_wrong(state: InspectionState, call: int) -> dict[str, Any]:
         update = real(state)
         # incohérence volontaire : tout est classé « low »
-        update["anomalies"] = [a.model_copy(update={"severity": "low"}) for a in update["anomalies"]]
+        update["anomalies"] = [
+            a.model_copy(update={"severity": "low"}) for a in update["anomalies"]
+        ]
         return update
 
     node = CountingNode(always_wrong)

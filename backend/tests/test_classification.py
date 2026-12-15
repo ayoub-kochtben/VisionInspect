@@ -128,8 +128,13 @@ def test_feedback_forces_rule_severity(rules: SeverityRules, tmp_path: Path) -> 
             "valid": False,
             "target": "classification",
             "issues": [
-                {"check": "x", "message": "gravité incohérente", "target": "classification",
-                 "anomaly_id": "A1", "blocking": True}
+                {
+                    "check": "x",
+                    "message": "gravité incohérente",
+                    "target": "classification",
+                    "anomaly_id": "A1",
+                    "blocking": True,
+                }
             ],
         },
     )
@@ -148,8 +153,14 @@ def test_no_detection_no_llm_call(rules: SeverityRules, tmp_path: Path) -> None:
 def test_invalid_rules_rejected() -> None:
     with pytest.raises(ValueError, match="croissants"):
         SeverityRules.from_dict(
-            {"labels": {"x": {"metric": "area_ratio",
-                              "thresholds": {"medium": 0.5, "high": 0.1, "critical": 0.9}}}}
+            {
+                "labels": {
+                    "x": {
+                        "metric": "area_ratio",
+                        "thresholds": {"medium": 0.5, "high": 0.1, "critical": 0.9},
+                    }
+                }
+            }
         )
     with pytest.raises(ValueError, match="Métrique"):
         SeverityRules.from_dict({"labels": {"x": {"metric": "bogus"}}})

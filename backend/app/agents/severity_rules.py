@@ -64,7 +64,10 @@ class SeverityRules:
 
         return cls(
             labels={name: parse(raw) for name, raw in (data.get("labels") or {}).items()},
-            default=parse(data.get("default") or {"thresholds": {"medium": 0.01, "high": 0.04, "critical": 0.1}}),
+            default=parse(
+                data.get("default")
+                or {"thresholds": {"medium": 0.01, "high": 0.04, "critical": 0.1}}
+            ),
             borderline_margin=float(data.get("borderline_margin", 0.15)),
             low_confidence=float(data.get("low_confidence", 0.5)),
         )
@@ -105,8 +108,8 @@ class SeverityRules:
         borderline = near_threshold or detection.confidence < self.low_confidence
         reason = (
             f"{METRIC_LABELS_FR[rule.metric]} {value:.1%} "
-            f"(seuils : moyen {rule.thresholds['medium']:.1%}, élevé {rule.thresholds['high']:.1%}, "
-            f"critique {rule.thresholds['critical']:.1%})"
+            f"(seuils : moyen {rule.thresholds['medium']:.1%}, "
+            f"élevé {rule.thresholds['high']:.1%}, critique {rule.thresholds['critical']:.1%})"
         )
         if floor_applied:
             reason += f" ; niveau plancher « {rule.min_severity} » pour ce type"

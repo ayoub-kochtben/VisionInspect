@@ -87,9 +87,7 @@ def build_components(
     return Components(
         detector=detector or build_detector(settings),
         vlm=vlm or build_vlm_client(settings),
-        retriever=Retriever(
-            store, embedder, settings.rag_top_k, settings.rag_score_threshold
-        ),
+        retriever=Retriever(store, embedder, settings.rag_top_k, settings.rag_score_threshold),
         rules=SeverityRules.from_yaml(settings.resolve(settings.severity_rules_path)),
     )
 

@@ -128,7 +128,10 @@ class ClaudeVLMClient(VLMClient):
     def describe_image(self, image_jpeg: bytes) -> str:
         data = base64.standard_b64encode(image_jpeg).decode("ascii")
         content = [
-            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
+            {
+                "type": "image",
+                "source": {"type": "base64", "media_type": "image/jpeg", "data": data},
+            },
             {"type": "text", "text": SCENE_PROMPT},
         ]
         return self._call(self.vlm_model, "Tu analyses des photos d'infrastructures.", content)

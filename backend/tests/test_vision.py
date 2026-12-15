@@ -79,7 +79,9 @@ def test_skeleton_and_measure_crack() -> None:
         ("road_clean.jpg", set()),
     ],
 )
-def test_heuristic_detector_on_samples(samples_dir: Path, filename: str, expected: set[str]) -> None:
+def test_heuristic_detector_on_samples(
+    samples_dir: Path, filename: str, expected: set[str]
+) -> None:
     from app.vision.preprocess import preprocess
 
     image = preprocess(load_image(samples_dir / filename))

@@ -6,6 +6,7 @@ se fait par configuration (`VECTORSTORE=chroma|faiss|memory`).
 
 from __future__ import annotations
 
+import contextlib
 import json
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
@@ -88,8 +89,9 @@ class ChromaStore(VectorStore):
             ids=[c.id for c in chunks],
             documents=[c.text for c in chunks],
             embeddings=np.asarray(embeddings, dtype=np.float32).tolist(),
-            metadatas=[{"source": c.source, "page": c.page if c.page is not None else -1}
-                       for c in chunks],
+            metadatas=[
+                {"source": c.source, "page": c.page if c.page is not None else -1} for c in chunks
+            ],
         )
 
     def query(self, embedding: np.ndarray, k: int) -> list[tuple[Chunk, float]]:
@@ -103,8 +105,11 @@ class ChromaStore(VectorStore):
         )
         hits: list[tuple[Chunk, float]] = []
         for chunk_id, text, meta, distance in zip(
-            result["ids"][0], result["documents"][0], result["metadatas"][0],
-            result["distances"][0], strict=True,
+            result["ids"][0],
+            result["documents"][0],
+            result["metadatas"][0],
+            result["distances"][0],
+            strict=True,
         ):
             page = int(meta.get("page", -1))
             chunk = Chunk(chunk_id, text or "", str(meta["source"]), page if page >= 0 else None)
@@ -115,10 +120,8 @@ class ChromaStore(VectorStore):
         return int(self._collection.count())
 
     def reset(self) -> None:
-        try:
+        with contextlib.suppress(Exception):  # collection absente
             self._client.delete_collection(self._name)
-        except Exception:  # collection absente
-            pass
         self._collection = self._open()
 
 
@@ -162,8 +165,9 @@ class FaissStore(VectorStore):
             return []
         vector = np.ascontiguousarray([embedding], dtype=np.float32)
         scores, indices = self.index.search(vector, min(k, len(self.chunks)))
-        return [(self.chunks[i], float(s)) for s, i in zip(scores[0], indices[0], strict=True)
-                if i >= 0]
+        return [
+            (self.chunks[i], float(s)) for s, i in zip(scores[0], indices[0], strict=True) if i >= 0
+        ]
 
     def count(self) -> int:
         return len(self.chunks)

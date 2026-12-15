@@ -21,8 +21,18 @@ from app.logging_utils import agent_step, get_logger
 
 logger = get_logger("agent.evaluation")
 
-DAMAGE_WORDS = ("fissur", "nid-de-poule", "nids-de-poule", "faiencage", "cavite", "degrad",
-                "crack", "pothole", "orniere", "affaissement")
+DAMAGE_WORDS = (
+    "fissur",
+    "nid-de-poule",
+    "nids-de-poule",
+    "faiencage",
+    "cavite",
+    "degrad",
+    "crack",
+    "pothole",
+    "orniere",
+    "affaissement",
+)
 GOOD_CONDITION_WORDS = ("aucune degradation", "bon etat", "no damage", "good condition")
 MINOR_WORDS = ("micro-fissure", "microfissure", "fissure fine", "fissure tres fine", "superficiel")
 
@@ -202,7 +212,11 @@ class EvaluationAgent:
                     message=(
                         "Le VLM décrit une chaussée en bon état alors que "
                         f"{len(anomalies)} anomalie(s) ont été détectées"
-                        + (f", dont {len(serious)} de gravité élevée ou critique" if serious else "")
+                        + (
+                            f", dont {len(serious)} de gravité élevée ou critique"
+                            if serious
+                            else ""
+                        )
                         + " : possible faux positif."
                     ),
                     blocking=False,
@@ -248,8 +262,11 @@ class EvaluationAgent:
                 "attempt": retry_count,
             }
             out.update(
-                valid=valid, blocking=len(blocking), warnings=len(issues) - len(blocking),
-                action=action, target=target,
+                valid=valid,
+                blocking=len(blocking),
+                warnings=len(issues) - len(blocking),
+                action=action,
+                target=target,
             )
             return {
                 "evaluation": evaluation,
@@ -262,6 +279,9 @@ class EvaluationAgent:
 def route_after_evaluation(state: InspectionState) -> str:
     """Routage conditionnel : rapport, ou retour vers l'agent fautif."""
     evaluation = state.get("evaluation") or {}
-    if evaluation.get("action") == "retry" and evaluation.get("target") in {"classification", "rag"}:
+    if evaluation.get("action") == "retry" and evaluation.get("target") in {
+        "classification",
+        "rag",
+    }:
         return str(evaluation["target"])
     return "report"
