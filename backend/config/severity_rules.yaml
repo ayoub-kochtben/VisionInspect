@@ -1,0 +1,42 @@
+# Règles déterministes de gravité (modifiables sans toucher au code).
+#
+# Pour chaque type d'anomalie :
+#   metric      : length_ratio (longueur / diagonale de l'image)
+#                 ou area_ratio (aire / surface de l'image)
+#   thresholds  : valeur minimale de la métrique pour atteindre chaque niveau
+#   min_severity: niveau plancher (optionnel)
+#
+# Un cas est « limite » (affiné par le LLM, ±1 niveau maximum) si :
+#   - la métrique est à moins de `borderline_margin` (relatif) d'un seuil, ou
+#   - la confiance de détection est inférieure à `low_confidence`.
+#
+# Valeurs indicatives pour la démonstration : à calibrer avec un gestionnaire
+# de voirie et selon la résolution / l'altitude de prise de vue.
+
+borderline_margin: 0.15
+low_confidence: 0.5
+default:
+  metric: area_ratio
+  thresholds: {medium: 0.01, high: 0.04, critical: 0.10}
+
+labels:
+  longitudinal_crack:
+    metric: length_ratio
+    thresholds: {medium: 0.10, high: 0.30, critical: 0.60}
+  transverse_crack:
+    metric: length_ratio
+    thresholds: {medium: 0.10, high: 0.30, critical: 0.60}
+  alligator_crack:
+    metric: area_ratio
+    thresholds: {medium: 0.02, high: 0.06, critical: 0.15}
+    min_severity: medium
+  pothole:
+    metric: area_ratio
+    thresholds: {medium: 0.004, high: 0.012, critical: 0.035}
+    min_severity: medium
+  rutting:
+    metric: area_ratio
+    thresholds: {medium: 0.02, high: 0.08, critical: 0.20}
+  depression:
+    metric: area_ratio
+    thresholds: {medium: 0.01, high: 0.05, critical: 0.12}
