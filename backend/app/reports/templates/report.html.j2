@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Rapport d'inspection {{ inspection_id }}</title>
+<style>
+  @page { size: A4; margin: 1.6cm 1.4cm; }
+  body { font-family: Helvetica, Arial, sans-serif; font-size: 10pt; color: #222; line-height: 1.4; }
+  h1 { font-size: 18pt; margin: 0 0 4px 0; color: #1f3a5f; }
+  h2 { font-size: 13pt; color: #1f3a5f; border-bottom: 1px solid #c9d3df; padding-bottom: 3px; margin-top: 18px; }
+  .muted { color: #666; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th, td { border: 1px solid #d5dbe3; padding: 5px 6px; vertical-align: top; text-align: left; }
+  th { background: #eef2f7; font-size: 9pt; }
+  td { font-size: 9pt; }
+  table.meta td { border: none; padding: 2px 6px 2px 0; }
+  .badge { padding: 1px 6px; color: #111; font-weight: bold; font-size: 8.5pt; }
+  .warning { background: #fff4e5; border: 1px solid #ff9800; padding: 8px; margin-top: 10px; }
+  .ok { background: #e8f5e9; border: 1px solid #4caf50; padding: 8px; margin-top: 10px; }
+  .excerpt { background: #f6f8fa; border-left: 3px solid #9fb3c8; padding: 4px 8px; margin: 4px 0 8px 0; font-size: 8.5pt; white-space: pre-wrap; }
+  .image { text-align: center; margin-top: 8px; }
+  .image img { width: 16cm; }
+  .small { font-size: 8.5pt; }
+</style>
+</head>
+<body>
+
+<h1>Rapport d'inspection routière</h1>
+<table class="meta">
+  <tr><td><b>Identifiant</b></td><td>{{ inspection_id }}</td></tr>
+  <tr><td><b>Date</b></td><td>{{ generated_at }}</td></tr>
+  <tr><td><b>Fichier source</b></td><td>{{ source_filename or "—" }}</td></tr>
+  <tr><td><b>Anomalies</b></td><td>{{ anomalies|length }}</td></tr>
+</table>
+
+{% if low_confidence %}
+<div class="warning"><b>Résultat à faible confiance.</b>
+Des incohérences subsistent après {{ retry_count }} cycle(s) de correction automatique.
+Une vérification par un expert est nécessaire avant toute décision.</div>
+{% elif anomalies %}
+<div class="ok">Résultats validés par l'agent d'évaluation{% if retry_count %} après {{ retry_count }} correction(s){% endif %}.</div>
+{% endif %}
+
+<h2>Image annotée</h2>
+{% if image_uri %}
+<div class="image"><img src="{{ image_uri }}" alt="Image annotée"></div>
+<p class="small muted">Couleurs : <span class="badge" style="background:#4caf50">faible</span>
+<span class="badge" style="background:#ffeb3b">modérée</span>
+<span class="badge" style="background:#ff9800">élevée</span>
+<span class="badge" style="background:#f44336">critique</span></p>
+{% else %}
+<p class="muted">Image non disponible.</p>
+{% endif %}
+
+<h2>Description générale</h2>
+<p>{{ description or "Description automatique indisponible." }}</p>
+
+<h2>Anomalies détectées</h2>
+{% if anomalies %}
+<table>
+  <tr><th>Id</th><th>Type</th><th>Gravité</th><th>Localisation</th><th>Mesures</th><th>Justification</th></tr>
+  {% for a in anomalies %}
+  <tr>
+    <td>{{ a.id }}</td>
+    <td>{{ a.label|label_fr }}<br><span class="muted">confiance {{ "%.0f"|format(a.confidence * 100) }} %</span></td>
+    <td><span class="badge" style="background:{{ a.severity|severity_color }}">{{ a.severity|severity_fr }}</span></td>
+    <td>{{ a.zone }}{% if a.timestamp is not none %}<br>t = {{ "%.1f"|format(a.timestamp) }} s{% endif %}<br><span class="muted">[{{ a.bbox|join(", ") }}] px</span></td>
+    <td>surface {{ a.area_px }} px² ({{ "%.2f"|format(a.area_ratio * 100) }} %)
+        {% if a.length_px %}<br>longueur {{ a.length_px }} px{% endif %}</td>
+    <td>{{ a.severity_reason or "—" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p><b>Aucune anomalie détectée.</b></p>
+{% endif %}
+
+<h2>Actions recommandées (par priorité)</h2>
+{% if recommendations %}
+<table>
+  <tr><th>Priorité</th><th>Anomalie</th><th>Action</th><th>Délai</th><th>Sources</th></tr>
+  {% for r in recommendations %}
+  <tr>
+    <td>{{ r.priority }}</td>
+    <td>{{ r.anomaly_id }}</td>
+    <td>{{ r.action }}{% if r.quote %}<br><span class="muted small">« {{ r.quote }} »</span>{% endif %}</td>
+    <td>{{ r.delay or "—" }}</td>
+    <td>{{ r.sources|join(", ") if r.sources else "aucune" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muted">Aucune action recommandée.</p>
+{% endif %}
+
+<h2>Références techniques citées</h2>
+{% if cited_references %}
+  {% for ref in cited_references %}
+  <p class="small"><b>{{ ref.source }}</b>{% if ref.page %}, page {{ ref.page }}{% endif %}
+     — pertinence {{ "%.2f"|format(ref.score) }} — anomalies : {{ ref.anomalies|join(", ") }}</p>
+  <div class="excerpt">{{ ref.excerpt_short }}</div>
+  {% endfor %}
+{% else %}
+<p class="muted">Aucune référence citée.</p>
+{% endif %}
+
+<h2>Confiance et limites</h2>
+<ul class="small">
+  <li>Détecteur : {{ meta.detector }} ; modèle de langage : {{ meta.llm }}{% if meta.mock %} (mode simulé, sans appel API){% endif %}.</li>
+  <li>Cycles de correction : {{ retry_count }} / {{ meta.max_retries }}.</li>
+  {% for issue in issues %}
+  <li>{% if issue.blocking %}<b>Incohérence</b>{% else %}Avertissement{% endif %} ({{ issue.check }}) : {{ issue.message }}</li>
+  {% endfor %}
+  {% for error in errors %}
+  <li>Incident : {{ error }}</li>
+  {% endfor %}
+  <li>Les mesures sont exprimées en pixels de l'image analysée : sans calibration (échelle, altitude), elles ne correspondent pas à des dimensions réelles.</li>
+  <li>Les recommandations proviennent exclusivement de la base documentaire ; elles ne remplacent pas l'avis d'un ingénieur.</li>
+</ul>
+
+<p class="small muted">Rapport généré automatiquement par VisionInspect AI.</p>
+</body>
+</html>
