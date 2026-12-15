@@ -3,7 +3,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
-import { App } from './app';
+import { App, providerLabel } from './app';
+import { Health } from './core/models';
 
 describe('App', () => {
   let http: HttpTestingController;
@@ -36,5 +37,15 @@ describe('App', () => {
     http.expectOne('/api/health').error(new ProgressEvent('error'), { status: 0 });
     await fixture.whenStable();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('API hors ligne');
+  });
+
+  it('nomme le fournisseur de modèles', () => {
+    const base: Health = {
+      status: 'ok', version: '1', mock_llm: false, components_loaded: true,
+      detector: 'yolo:best.pt', llm: null, documents_indexed: 5,
+    };
+    expect(providerLabel({ ...base, mock_llm: true })).toBe('mode simulé');
+    expect(providerLabel({ ...base, llm: 'ollama:qwen2.5vl:3b+qwen2.5:7b' })).toBe('Ollama local');
+    expect(providerLabel({ ...base, llm: 'claude:claude-opus-5-5' })).toBe('Claude');
   });
 });

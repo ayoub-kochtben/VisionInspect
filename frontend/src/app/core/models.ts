@@ -33,6 +33,8 @@ export interface Anomaly {
   severity: Severity | null;
   severity_reason: string | null;
   timestamp?: number | null;
+  /** 'vlm' : localisé par le modèle de vision quand le détecteur n'a rien trouvé */
+  source?: 'detector' | 'vlm';
 }
 
 export interface Reference {

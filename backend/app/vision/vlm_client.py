@@ -59,6 +59,14 @@ class VLMClient(ABC):
     ) -> dict[str, Any]:
         """Exécute une tâche texte et renvoie un objet JSON."""
 
+    def locate_damages(self, image: np.ndarray) -> list[tuple[str, tuple[int, int, int, int]]]:
+        """Localise les dégradations (label, boîte en pixels de `image`).
+
+        Utilisé en repli quand le détecteur ne trouve rien. Par défaut : non pris en
+        charge (liste vide) ; seuls les modèles capables de localiser l'implémentent.
+        """
+        return []
+
 
 def extract_json(text: str) -> dict[str, Any]:
     """Extrait le premier objet JSON d'une réponse texte (bloc ```json``` toléré)."""
@@ -154,6 +162,81 @@ OLLAMA_SCENE_SYSTEM = (
 )
 
 
+LOCATABLE_LABELS = ("pothole", "alligator_crack", "longitudinal_crack", "transverse_crack")
+MAX_VLM_DAMAGES = 5
+LOCATE_PROMPT = (
+    "Repère les dégradations de chaussée visibles sur cette photo. Types autorisés : "
+    "pothole (nid-de-poule), alligator_crack (faïençage), longitudinal_crack (fissure dans "
+    "le sens de la route), transverse_crack (fissure en travers). Ne signale que ce qui "
+    'est clairement visible. Réponds uniquement en JSON : {"damages": [{"label": '
+    '"pothole", "bbox_2d": [x1, y1, x2, y2]}]} ; "damages": [] si la chaussée est saine.'
+)
+
+
+def parse_damages(
+    data: Any, scale_x: float, scale_y: float, width: int, height: int
+) -> list[tuple[str, tuple[int, int, int, int]]]:
+    """Lit la réponse de localisation (formats tolérés : {"damages": [...]}, liste,
+    {"pothole": [...]}) ; ramène les boîtes à l'échelle de l'image ; écarte le reste."""
+    if isinstance(data, dict) and "damages" in data:
+        items = data["damages"]
+    elif isinstance(data, list):
+        items = data
+    elif isinstance(data, dict) and "bbox_2d" in data:
+        items = [data]
+    elif isinstance(data, dict):  # {"pothole": [{"bbox_2d": ...}]}
+        items = [
+            {**item, "label": label}
+            for label, values in data.items()
+            if isinstance(values, list)
+            for item in values
+            if isinstance(item, dict)
+        ]
+    else:
+        items = []
+    damages: list[tuple[str, tuple[int, int, int, int]]] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or item.get("label") not in LOCATABLE_LABELS:
+            continue
+        box = item.get("bbox_2d")
+        if not (isinstance(box, list) and len(box) == 4):
+            continue
+        try:
+            x1, y1, x2, y2 = (float(v) for v in box)
+        except (TypeError, ValueError):
+            continue
+        bbox = (
+            max(0, min(width - 1, round(min(x1, x2) * scale_x))),
+            max(0, min(height - 1, round(min(y1, y2) * scale_y))),
+            max(0, min(width, round(max(x1, x2) * scale_x))),
+            max(0, min(height, round(max(y1, y2) * scale_y))),
+        )
+        if bbox[2] - bbox[0] >= 8 and bbox[3] - bbox[1] >= 8:
+            damages.append((str(item["label"]), bbox))
+    return damages[:MAX_VLM_DAMAGES]
+
+
+CJK_REMINDER = (
+    " RAPPEL : ta réponse précédente contenait des caractères chinois. Écris "
+    "exclusivement en français, avec l'alphabet latin."
+)
+# Idéogrammes CJK, kana, hangul et ponctuation pleine chasse
+_CJK = re.compile(r"[　-〿぀-ヿ㐀-䶿一-鿿가-힯＀-￯]+")
+
+
+def has_cjk(text: str) -> bool:
+    return bool(_CJK.search(text))
+
+
+def strip_cjk(text: str) -> str:
+    """Retire les caractères CJK et répare les espaces laissés autour."""
+    if not has_cjk(text):
+        return text
+    cleaned = _CJK.sub(" ", text)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    return re.sub(r" +([,.;:!?])", r"\1", cleaned).strip()
+
+
 class OllamaVLMClient(VLMClient):
     """Implémentation locale via Ollama (ex. Qwen2.5-VL pour l'image, Qwen2.5 pour le texte).
 
@@ -216,7 +299,14 @@ class OllamaVLMClient(VLMClient):
             {"role": "system", "content": OLLAMA_SCENE_SYSTEM},
             {"role": "user", "content": SCENE_PROMPT, "images": [data]},
         ]
-        return self._chat(self.vlm_model, messages)
+        text = self._chat(self.vlm_model, messages)
+        if has_cjk(text):
+            # Les modèles Qwen glissent parfois un mot chinois (« 良好 ») malgré la
+            # consigne : une seconde tentative avec un rappel explicite, puis nettoyage.
+            logger.info("vlm_cjk_retry", extra={"data": {"model": self.vlm_model}})
+            messages[0] = {"role": "system", "content": OLLAMA_SCENE_SYSTEM + CJK_REMINDER}
+            text = self._chat(self.vlm_model, messages)
+        return strip_cjk(text)
 
     def generate_json(
         self, task: str, system: str, prompt: str, payload: dict[str, Any]
@@ -226,7 +316,32 @@ class OllamaVLMClient(VLMClient):
             {"role": "system", "content": full_system},
             {"role": "user", "content": prompt},
         ]
-        return extract_json(self._chat(self.llm_model, messages, json_mode=True))
+        return extract_json(strip_cjk(self._chat(self.llm_model, messages, json_mode=True)))
+
+    def locate_damages(self, image: np.ndarray) -> list[tuple[str, tuple[int, int, int, int]]]:
+        # Qwen2.5-VL renvoie des coordonnées absolues dans l'image qu'il reçoit, découpée
+        # en tuiles de 28 px : on lui envoie des dimensions multiples de 28, à pleine
+        # résolution (une image réduite donne des boîtes nettement décalées).
+        height, width = image.shape[:2]
+        sent_w = max(28, round(width / 28) * 28)
+        sent_h = max(28, round(height / 28) * 28)
+        sent = cv2.resize(image, (sent_w, sent_h), interpolation=cv2.INTER_AREA)
+        ok, buffer = cv2.imencode(".jpg", sent, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        if not ok:
+            raise LLMError("Encodage de l'image impossible")
+        messages = [
+            {
+                "role": "user",
+                "content": LOCATE_PROMPT,
+                "images": [base64.standard_b64encode(buffer.tobytes()).decode("ascii")],
+            }
+        ]
+        text = self._chat(self.vlm_model, messages, json_mode=True)
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise LLMError("Localisation : JSON invalide renvoyé par le modèle") from exc
+        return parse_damages(data, width / sent_w, height / sent_h, width, height)
 
 
 # --- Mock ------------------------------------------------------------------------

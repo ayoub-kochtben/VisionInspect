@@ -164,6 +164,7 @@ Toutes les options passent par des variables d'environnement (ou `.env`) ; aucun
 | `OLLAMA_TIMEOUT_S` | `300` | Délai maximal d'une réponse Ollama (secondes) |
 | `YOLO_WEIGHTS_PATH` | `models/best.pt` | Poids YOLO ; détecteur OpenCV de repli s'ils sont absents |
 | `YOLO_CONF_THRESHOLD` | `0.35` | Seuil de confiance des détections |
+| `VLM_FALLBACK_DETECTION` | `true` | Si le détecteur ne trouve rien, Qwen2.5-VL (Ollama) localise les dégradations ; affichées « détecté par le modèle de vision » |
 | `VECTORSTORE` | `chroma` | `chroma`, `faiss` ou `memory` |
 | `EMBEDDING_BACKEND` | `auto` | `sentence-transformers` si installé, sinon hachage |
 | `RAG_TOP_K` / `RAG_SCORE_THRESHOLD` | `4` / `0.25` | Recherche documentaire |

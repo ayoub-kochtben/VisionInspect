@@ -16,6 +16,9 @@ class Detection(BaseModel):
     bbox: tuple[int, int, int, int]  # x1, y1, x2, y2 en pixels (image prétraitée)
     area_px: int
     length_px: int | None = None
+    # "detector" : YOLO / OpenCV ; "vlm" : localisé par le modèle de vision en repli,
+    # quand le détecteur ne trouve rien (sa confiance n'est alors pas un score mesuré)
+    source: Literal["detector", "vlm"] = "detector"
 
 
 class Anomaly(Detection):

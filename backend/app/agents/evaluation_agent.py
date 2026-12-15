@@ -33,7 +33,36 @@ DAMAGE_WORDS = (
     "orniere",
     "affaissement",
 )
-GOOD_CONDITION_WORDS = ("aucune degradation", "bon etat", "no damage", "good condition")
+GOOD_CONDITION_WORDS = (
+    "aucune degradation",
+    "bon etat",
+    "etat correct",
+    "semble correct",
+    "no damage",
+    "good condition",
+)
+# Mots qui annulent une mention de dégradation qui les suit de près
+# (« sans dégradations majeures », « pas de fissure », « aucun nid-de-poule »)
+NEGATION_WORDS = frozenset({"sans", "aucun", "aucune", "pas", "ni", "no", "without", "absence"})
+NEGATION_WINDOW = 5  # nombre de mots examinés avant la mention
+
+
+def damage_mentions(text: str) -> tuple[int, int]:
+    """Compte les mentions de dégradation (affirmées, niées) dans un texte normalisé."""
+    affirmed = negated = 0
+    for clause in re.split(r"[.;:!?,]", text):
+        words = clause.split()
+        for position, word in enumerate(words):
+            if not any(word.startswith(damage) for damage in DAMAGE_WORDS):
+                continue
+            before = words[max(0, position - NEGATION_WINDOW) : position]
+            if any(w in NEGATION_WORDS for w in before):
+                negated += 1
+            else:
+                affirmed += 1
+    return affirmed, negated
+
+
 MINOR_WORDS = ("micro-fissure", "microfissure", "fissure fine", "fissure tres fine", "superficiel")
 
 
@@ -191,9 +220,13 @@ class EvaluationAgent:
                 )
             ]
         text = normalize_text(description)
-        mentions_damage = any(word in text for word in DAMAGE_WORDS)
-        says_good = any(word in text for word in GOOD_CONDITION_WORDS)
-        if not anomalies and mentions_damage and not says_good:
+        affirmed, negated = damage_mentions(text)
+        good_words = any(word in text for word in GOOD_CONDITION_WORDS)
+        mentions_damage = affirmed > 0
+        # Bon état : formule explicite, ou dégradations seulement niées
+        # (« sans dégradations majeures »), sans aucune dégradation affirmée.
+        says_good = affirmed == 0 and (good_words or negated > 0)
+        if not anomalies and mentions_damage and not good_words:
             return [
                 EvaluationIssue(
                     check="vlm_consistency",

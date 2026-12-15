@@ -100,7 +100,12 @@ def build_agents(settings: Settings, components: Components) -> Agents:
         "max_retries": settings.max_eval_retries,
     }
     return Agents(
-        vision=VisionAgent(components.detector, components.vlm, settings.max_image_side),
+        vision=VisionAgent(
+            components.detector,
+            components.vlm,
+            settings.max_image_side,
+            vlm_fallback=settings.vlm_fallback_detection,
+        ),
         classification=ClassificationAgent(components.rules, components.vlm),
         rag=RagAgent(components.retriever, components.vlm),
         evaluation=EvaluationAgent(components.rules, settings.max_eval_retries),

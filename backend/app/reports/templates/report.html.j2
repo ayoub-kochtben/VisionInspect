@@ -63,7 +63,7 @@ Une vérification par un expert est nécessaire avant toute décision.</div>
   {% for a in anomalies %}
   <tr>
     <td>{{ a.id }}</td>
-    <td>{{ a.label|label_fr }}<br><span class="muted">confiance {{ "%.0f"|format(a.confidence * 100) }} %</span></td>
+    <td>{{ a.label|label_fr }}<br><span class="muted">{% if a.source == "vlm" %}détecté par le modèle de vision (repli, sans score){% else %}confiance {{ "%.0f"|format(a.confidence * 100) }} %{% endif %}</span></td>
     <td><span class="badge" style="background:{{ a.severity|severity_color }}">{{ a.severity|severity_fr }}</span></td>
     <td>{{ a.zone }}{% if a.timestamp is not none %}<br>t = {{ "%.1f"|format(a.timestamp) }} s{% endif %}<br><span class="muted">[{{ a.bbox|join(", ") }}] px</span></td>
     <td>surface {{ a.area_px }} px² ({{ "%.2f"|format(a.area_ratio * 100) }} %)

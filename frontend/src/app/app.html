@@ -8,7 +8,7 @@
   </nav>
   <span class="api-status">
     @if (health(); as h) {
-      <span class="dot ok"></span> API {{ h.mock_llm ? '(mode simulé)' : '(Claude)' }}
+      <span class="dot ok"></span> API ({{ providerLabel(h) }})
     } @else if (offline()) {
       <span class="dot ko"></span> API hors ligne
     }

@@ -7,7 +7,12 @@ import pytest
 from pypdf import PdfReader
 
 from app.agents.classification_agent import ClassificationAgent
-from app.agents.evaluation_agent import EvaluationAgent, normalize_text, route_after_evaluation
+from app.agents.evaluation_agent import (
+    EvaluationAgent,
+    damage_mentions,
+    normalize_text,
+    route_after_evaluation,
+)
 from app.agents.rag_agent import RagAgent
 from app.agents.report_agent import ReportAgent, zone_of
 from app.agents.severity_rules import SeverityRules
@@ -137,6 +142,37 @@ def test_vlm_consistency_warnings(tmp_path: Path) -> None:
     state["image_description"] = None
     issues = EvaluationAgent(RULES)(state)["evaluation"]["issues"]
     assert any("indisponible" in i["message"] for i in issues)
+
+
+@pytest.mark.parametrize(
+    ("text", "affirmed", "negated"),
+    [
+        ("Le revêtement présente des fissures.", 1, 0),
+        # descriptions réelles de Qwen2.5-VL sur des photos RDD2022
+        ("L'état général semble correct, sans apparentes dégradations majeures.", 0, 1),
+        ("Sans apparentes fissures ou dégradations notables.", 0, 2),
+        ("Des fissures sont visibles, mais pas de nid-de-poule.", 1, 1),
+        ("Aucune dégradation. Plus loin, une fissure.", 1, 1),  # la négation s'arrête au point
+    ],
+)
+def test_damage_mentions_handles_negations(text: str, affirmed: int, negated: int) -> None:
+    assert damage_mentions(normalize_text(text)) == (affirmed, negated)
+
+
+def test_negated_damage_is_not_a_false_negative_warning(tmp_path: Path) -> None:
+    state = base_state(tmp_path, [])
+    state["image_description"] = (
+        "La photo montre une route avec des marquages clairs. L'état général de la chaussée "
+        "semble bon, sans apparentes fissures ou dégradations notables."
+    )
+    issues = EvaluationAgent(RULES)(state)["evaluation"]["issues"]
+    assert not [i for i in issues if i["check"] == "vlm_consistency"]
+
+    # dégradation affirmée + autre niée, avec anomalie détectée : pas de « faux positif »
+    state = base_state(tmp_path, [anomaly("high")])
+    state["image_description"] = "Des fissures sont visibles, mais pas de nid-de-poule."
+    issues = EvaluationAgent(RULES)(state)["evaluation"]["issues"]
+    assert not [i for i in issues if "faux positif" in i["message"]]
 
 
 def test_retry_limit_sets_low_confidence(tmp_path: Path) -> None:

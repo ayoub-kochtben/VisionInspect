@@ -150,6 +150,21 @@ describe('ResultPage', () => {
     expect(el.querySelector('.excerpt-group')?.textContent).toContain('A1 · Nid-de-poule');
     expect(el.querySelector('details summary')?.textContent).toContain('[1] fiche_nids_de_poule.md');
     expect(el.querySelector('.cited')?.textContent).toContain('source de l');
+    expect(el.textContent).toContain('confiance 90 %');
+    expect(el.querySelector('.vlm-source')).toBeNull();
+  });
+
+  it('signale un défaut localisé par le modèle de vision', async () => {
+    const anomaly = { ...DETAIL.result!.anomalies[0], source: 'vlm' as const };
+    const detail = { ...DETAIL, result: { ...DETAIL.result!, anomalies: [anomaly] } };
+    setup(apiStub({ get: vi.fn(() => of(detail)) }));
+    const fixture = TestBed.createComponent(ResultPage);
+    fixture.componentRef.setInput('id', 'insp1');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.vlm-source')?.textContent).toContain('modèle de vision');
+    expect(el.textContent).not.toContain('confiance 90 %');
     const links = Array.from(el.querySelectorAll('a.button')).map((a) => a.getAttribute('href'));
     expect(links).toContain('/api/inspections/insp1/report?format=pdf');
   });

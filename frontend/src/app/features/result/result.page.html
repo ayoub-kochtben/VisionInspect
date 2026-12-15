@@ -94,7 +94,12 @@
                   <app-severity-badge [severity]="a.severity" />
                 </div>
                 <div class="muted small">
-                  confiance {{ a.confidence * 100 | number: '1.0-0' }} % · surface {{ a.area_px }} px²
+                  @if (a.source === 'vlm') {
+                    <span class="vlm-source" title="Le détecteur n'a rien trouvé : défaut localisé par le modèle de vision, sans score de confiance">détecté par le modèle de vision</span>
+                  } @else {
+                    confiance {{ a.confidence * 100 | number: '1.0-0' }} %
+                  }
+                  · surface {{ a.area_px }} px²
                   @if (a.length_px) { · longueur {{ a.length_px }} px }
                   @if (a.timestamp !== undefined && a.timestamp !== null) { · t = {{ a.timestamp | number: '1.1-1' }} s }
                 </div>

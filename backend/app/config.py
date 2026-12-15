@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     yolo_weights_path: str = "models/best.pt"
     yolo_conf_threshold: float = Field(default=0.35, ge=0.0, le=1.0)
     max_image_side: int = 1280
+    # Si le détecteur ne trouve rien, demander au VLM de localiser les dégradations
+    # (Ollama / Qwen2.5-VL uniquement ; sans effet en mode simulé ou avec Claude)
+    vlm_fallback_detection: bool = True
 
     # RAG
     vectorstore: Literal["chroma", "faiss", "memory"] = "chroma"

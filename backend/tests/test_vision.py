@@ -27,6 +27,9 @@ from app.vision.vlm_client import (
     OllamaVLMClient,
     build_vlm_client,
     extract_json,
+    has_cjk,
+    parse_damages,
+    strip_cjk,
 )
 from tests.conftest import make_detection, make_state
 
@@ -177,6 +180,40 @@ def test_ollama_errors_become_llm_errors() -> None:
         _ollama(offline).describe_image(b"x")
 
 
+def test_strip_cjk() -> None:
+    # sortie réelle de Qwen2.5-VL 3B
+    text = "L'état général de la chaussée semble良好, sans grandes dégradations visibles."
+    assert has_cjk(text)
+    assert strip_cjk(text) == (
+        "L'état général de la chaussée semble, sans grandes dégradations visibles."
+    )
+    clean = "Chaussée « fissurée » : état dégradé."
+    assert not has_cjk(clean) and strip_cjk(clean) == clean
+
+
+def test_ollama_describe_retries_once_then_strips_cjk() -> None:
+    answers = iter(["Route en état 良好.", "Route en état 很好 général."])
+    systems: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        systems.append(json.loads(request.content)["messages"][0]["content"])
+        return httpx.Response(200, json={"message": {"content": next(answers)}})
+
+    assert _ollama(handler).describe_image(b"x") == "Route en état général."
+    assert len(systems) == 2 and "RAPPEL" in systems[1]
+
+
+def test_ollama_describe_no_retry_when_french() -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, json={"message": {"content": "Chaussée fissurée."}})
+
+    assert _ollama(handler).describe_image(b"x") == "Chaussée fissurée."
+    assert len(calls) == 1
+
+
 def test_build_vlm_client_ollama_defaults() -> None:
     settings = Settings(_env_file=None, use_mock_llm=False, llm_provider="ollama")
     client = build_vlm_client(settings)
@@ -218,6 +255,103 @@ def test_vision_agent_vlm_failure_is_not_blocking(tmp_path: Path, samples_dir: P
     update = agent(make_state(tmp_path, samples_dir / "road_clean.jpg"))
     assert update["image_description"] is None
     assert any("VLM" in err for err in update["errors"])
+
+
+class LocatingVLM(MockVLMClient):
+    """VLM simulé qui sait localiser (comme Qwen2.5-VL)."""
+
+    def __init__(self, damages: list | Exception) -> None:
+        super().__init__()
+        self.damages = damages
+        self.locate_calls = 0
+
+    def locate_damages(self, image: np.ndarray):  # type: ignore[no-untyped-def]
+        self.locate_calls += 1
+        if isinstance(self.damages, Exception):
+            raise self.damages
+        return self.damages
+
+
+def test_vlm_fallback_when_detector_finds_nothing(tmp_path: Path, samples_dir: Path) -> None:
+    vlm = LocatingVLM([("pothole", (300, 200, 600, 450))])
+    update = VisionAgent(StaticDetector([]), vlm)(
+        make_state(tmp_path, samples_dir / "road_clean.jpg")
+    )
+    [det] = update["detections"]
+    assert (det.id, det.label, det.source, det.bbox) == (
+        "A1",
+        "pothole",
+        "vlm",
+        (300, 200, 600, 450),
+    )
+    assert det.area_px > 0
+
+
+def test_vlm_fallback_not_used_when_detector_finds_something(
+    tmp_path: Path, samples_dir: Path
+) -> None:
+    vlm = LocatingVLM([("pothole", (0, 0, 50, 50))])
+    detector = StaticDetector([RawDetection("longitudinal_crack", 0.8, (10, 10, 20, 300))])
+    update = VisionAgent(detector, vlm)(make_state(tmp_path, samples_dir / "road_clean.jpg"))
+    assert [d.source for d in update["detections"]] == ["detector"]
+    assert vlm.locate_calls == 0
+
+
+def test_vlm_fallback_disabled_or_failing(tmp_path: Path, samples_dir: Path) -> None:
+    vlm = LocatingVLM([("pothole", (0, 0, 50, 50))])
+    state = make_state(tmp_path, samples_dir / "road_clean.jpg")
+    assert VisionAgent(StaticDetector([]), vlm, vlm_fallback=False)(state)["detections"] == []
+
+    update = VisionAgent(StaticDetector([]), LocatingVLM(LLMError("timeout")))(state)
+    assert update["detections"] == []
+    assert any("localisation de repli" in e for e in update["errors"])
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"damages": [{"label": "pothole", "bbox_2d": [370, 189, 910, 750]}]},
+        [{"label": "pothole", "bbox_2d": [370, 189, 910, 750]}],
+        {"label": "pothole", "bbox_2d": [370, 189, 910, 750]},
+        {"pothole": [{"bbox_2d": [370, 189, 910, 750]}]},
+    ],
+)
+def test_parse_damages_accepts_qwen_formats(data) -> None:  # type: ignore[no-untyped-def]
+    # boîtes renvoyées pour une image envoyée en 1288x952, image d'origine 1280x960
+    damages = parse_damages(data, 1280 / 1288, 960 / 952, 1280, 960)
+    assert damages == [("pothole", (368, 191, 904, 756))]
+
+
+def test_parse_damages_rejects_invalid_items() -> None:
+    data = {
+        "damages": [
+            {"label": "tree", "bbox_2d": [0, 0, 100, 100]},  # type inconnu
+            {"label": "pothole", "bbox_2d": [0, 0, 3, 3]},  # boîte minuscule
+            {"label": "pothole", "bbox_2d": "n/a"},
+            {"label": "pothole", "bbox_2d": [900, 900, 2000, 2000]},  # rognée à l'image
+        ]
+    }
+    assert parse_damages(data, 1.0, 1.0, 1000, 1000) == [("pothole", (900, 900, 1000, 1000))]
+    assert parse_damages({"damages": []}, 1.0, 1.0, 100, 100) == []
+    assert parse_damages("texte", 1.0, 1.0, 100, 100) == []
+
+
+def test_ollama_locate_damages_sends_multiple_of_28_and_rescales() -> None:
+    sent: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        image = cv2.imdecode(
+            np.frombuffer(base64.b64decode(body["messages"][0]["images"][0]), np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        sent.update(shape=image.shape[:2], model=body["model"], format=body.get("format"))
+        reply = {"damages": [{"label": "pothole", "bbox_2d": [140, 140, 280, 280]}]}
+        return httpx.Response(200, json={"message": {"content": json.dumps(reply)}})
+
+    damages = _ollama(handler).locate_damages(np.zeros((960, 1280, 3), np.uint8))
+    assert sent == {"shape": (952, 1288), "model": "qwen2.5vl:3b", "format": "json"}
+    assert damages == [("pothole", (139, 141, 278, 282))]
 
 
 def test_vision_agent_unreadable_image(tmp_path: Path) -> None:

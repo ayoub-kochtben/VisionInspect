@@ -49,28 +49,66 @@ def draw_annotations(
     return canvas
 
 
+# Confiance attribuée aux dégradations localisées par le VLM : conventionnelle (le modèle
+# ne fournit pas de score), affichée comme « détecté par le modèle de vision ».
+VLM_FALLBACK_CONFIDENCE = 0.5
+
+
 class VisionAgent:
-    def __init__(self, detector: Detector, vlm: VLMClient, max_image_side: int = 1280) -> None:
+    def __init__(
+        self,
+        detector: Detector,
+        vlm: VLMClient,
+        max_image_side: int = 1280,
+        vlm_fallback: bool = True,
+    ) -> None:
         self.detector = detector
         self.vlm = vlm
         self.max_image_side = max_image_side
+        self.vlm_fallback = vlm_fallback
+
+    def _vlm_fallback(
+        self, image: np.ndarray, errors: list[str]
+    ) -> list[tuple[str, tuple[int, int, int, int]]]:
+        """Le détecteur n'a rien trouvé : il ne connaît que certaines prises de vue
+        (ex. YOLO RDD2022 : vues de route depuis un véhicule, pas les gros plans).
+        Le modèle de vision, s'il sait localiser, sert de second regard."""
+        if not self.vlm_fallback:
+            return []
+        try:
+            return self.vlm.locate_damages(image)
+        except LLMError as exc:
+            errors.append(f"vision: localisation de repli par le VLM impossible ({exc})")
+            return []
 
     def __call__(self, state: InspectionState) -> dict[str, Any]:
         with agent_step(logger, "vision", image=Path(state["image_path"]).name) as out:
             image = preprocess(load_image(state["image_path"]), self.max_image_side)
             height, width = image.shape[:2]
 
+            errors = list(state.get("errors", []))
+            found: list[tuple[str, float, tuple[int, int, int, int], str]] = [
+                (raw.label, raw.confidence, raw.bbox, "detector")
+                for raw in self.detector.detect(image)
+            ]
+            if not found:
+                found = [
+                    (label, VLM_FALLBACK_CONFIDENCE, bbox, "vlm")
+                    for label, bbox in self._vlm_fallback(image, errors)
+                ]
+
             detections: list[Detection] = []
-            for index, raw in enumerate(self.detector.detect(image), start=1):
-                area, length = measure_region(image, raw.bbox, raw.label in CRACK_LABELS)
+            for index, (label, confidence, bbox, source) in enumerate(found, start=1):
+                area, length = measure_region(image, bbox, label in CRACK_LABELS)
                 detections.append(
                     Detection(
                         id=f"A{index}",
-                        label=raw.label,
-                        confidence=raw.confidence,
-                        bbox=raw.bbox,
+                        label=label,
+                        confidence=confidence,
+                        bbox=bbox,
                         area_px=area,
                         length_px=length,
+                        source=source,  # type: ignore[arg-type]
                     )
                 )
 
@@ -79,7 +117,6 @@ class VisionAgent:
             save_image(annotated_path, draw_annotations(image, detections))
             save_image(output_dir / "processed.jpg", image)
 
-            errors = list(state.get("errors", []))
             try:
                 description = self.vlm.describe_image(encode_jpeg(image)).strip()
             except LLMError as exc:  # la description est utile mais non bloquante
@@ -88,6 +125,7 @@ class VisionAgent:
 
             out.update(
                 detections=len(detections),
+                from_vlm=sum(d.source == "vlm" for d in detections),
                 labels=sorted({label_fr(d.label) for d in detections}),
                 detector=self.detector.name,
             )
