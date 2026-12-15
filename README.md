@@ -119,7 +119,7 @@ npm start                         # http://localhost:4200 (proxy /api vers :8000
 
 ## Utilisation
 
-1. Ouvrez l'interface et déposez une image de `backend/data/samples/` (ou la vidéo `road_drive.mp4`).
+1. Ouvrez l'interface et déposez une image : de préférence une photo réelle de `backend/data/samples/real/` (8 photos RDD2022 de 6 pays, voir [SOURCES.md](backend/data/samples/real/SOURCES.md)), ou une image synthétique de `backend/data/samples/` (ou la vidéo `road_drive.mp4`).
 2. Cliquez sur « Lancer l'inspection » : la page de suivi affiche l'avancement des 5 agents.
 3. La page de résultat s'ouvre automatiquement. Survolez une anomalie pour la mettre en évidence sur l'image.
 4. Téléchargez le rapport PDF ou HTML.
@@ -194,7 +194,7 @@ Tests notables :
 En cas d'ambiguïté, l'option la plus simple a été retenue :
 
 - **Détecteur de repli OpenCV** : aucun poids RDD2022 pré-entraîné n'est distribué avec le dépôt. Un détecteur heuristique (morphologie OpenCV) sert de modèle de repli pour la démo ; YOLO est utilisé dès que `models/best.pt` existe.
-- **Images d'exemple synthétiques** : générées par `scripts/generate_samples.py` (texture d'enrobé + dégradations dessinées), pour éviter tout problème de droits. Elles ne remplacent pas des photos réelles.
+- **Images d'exemple synthétiques** : générées par `scripts/generate_samples.py` (texture d'enrobé + dégradations dessinées), utilisées par les tests. Pour la démo, préférer les **8 photos réelles** de `backend/data/samples/real/` (partie test de RDD2022, CC BY-SA 4.0, jamais vues par le modèle YOLO à l'entraînement).
 - **Documents RAG rédigés pour la démo** : 5 fiches Markdown non normatives (fissures, nids-de-poule, faïençage, affaissement, orniérage), marquées comme telles. Leurs délais et seuils sont indicatifs.
 - **Embeddings par hachage** par défaut quand sentence-transformers n'est pas installé : déterministes et instantanés, mais sans compréhension des synonymes.
 - **Évaluation déterministe** : les 5 contrôles sont des règles (reproductibles et testables) plutôt qu'un appel LLM.
