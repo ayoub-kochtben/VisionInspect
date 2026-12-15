@@ -9,7 +9,7 @@ une base documentaire, vérifie la cohérence de l'ensemble et produit un rappor
 > gratuitement** (YOLO + Qwen via Ollama), avec Claude en option, et dispose d'un **mode simulé**
 > qui fonctionne sans GPU, sans modèle et sans clé API.
 
-![Résultat d'une inspection](docs/screenshots/resultat.jpg)
+![Résultat d'une inspection : fissure longitudinale sur une vraie route](docs/screenshots/resultat.jpg)
 
 ## Sommaire
 
@@ -35,9 +35,9 @@ une base documentaire, vérifie la cohérence de l'ensemble et produit un rappor
 - **Fiabilité** : boucle de correction entre agents, recommandations toujours sourcées
   (« aucune référence trouvée » plutôt qu'une invention), chiffres écrits par le code et non par le LLM.
 
-| Vidéo de drone analysée | Recommandations et références | Historique |
+| Nid-de-poule en gros plan | Recommandations et références | Historique |
 |---|---|---|
-| ![Vidéo](docs/screenshots/video.jpg) | ![Recommandations](docs/screenshots/recommandations.jpg) | ![Historique](docs/screenshots/historique.jpg) |
+| ![Nid-de-poule en gros plan](docs/screenshots/gros_plan.jpg) | ![Recommandations](docs/screenshots/recommandations.jpg) | ![Historique](docs/screenshots/historique.jpg) |
 
 ## Comment ça marche : les 5 agents
 
