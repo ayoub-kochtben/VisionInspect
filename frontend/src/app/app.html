@@ -1,0 +1,22 @@
+<header class="topbar">
+  <a class="brand" routerLink="/upload">
+    <span class="logo" aria-hidden="true">◉</span> VisionInspect <span class="accent">AI</span>
+  </a>
+  <nav>
+    <a routerLink="/upload" routerLinkActive="active">Nouvelle inspection</a>
+    <a routerLink="/historique" routerLinkActive="active">Historique</a>
+  </nav>
+  <span class="api-status">
+    @if (health(); as h) {
+      <span class="dot ok"></span> API {{ h.mock_llm ? '(mode simulé)' : '(Claude)' }}
+    } @else if (offline()) {
+      <span class="dot ko"></span> API hors ligne
+    }
+  </span>
+</header>
+<main>
+  <router-outlet />
+</main>
+<footer class="footer">
+  VisionInspect AI — démonstration technique. Les recommandations ne remplacent pas l'avis d'un ingénieur.
+</footer>

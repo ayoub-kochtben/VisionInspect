@@ -212,8 +212,8 @@ class MockVLMClient(VLMClient):
         excerpts: list[dict[str, Any]] = payload.get("excerpts", [])
         for excerpt in excerpts:
             for line in excerpt["text"].splitlines():
-                clean = line.strip().lstrip("-* ").strip()
-                if keyword in clean.lower().replace("*", ""):
+                clean = line.strip().lstrip("-* ").replace("**", "").strip()
+                if keyword in clean.lower():
                     action, delay = _split_action_delay(clean)
                     return {
                         "action": action,

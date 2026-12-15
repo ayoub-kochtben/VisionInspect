@@ -290,3 +290,12 @@ def test_graph_routes_hallucination_back_to_rag(
     assert rag_node.calls == 2
     assert classification.calls == 1  # retour direct vers le RAG uniquement
     assert final["evaluation"]["valid"] is True
+
+
+def test_focus_excerpt() -> None:
+    from app.agents.report_agent import focus_excerpt
+
+    text = "Intro. " * 80 + "- **Gravité élevée** : réparer vite."
+    focused = focus_excerpt(text, "Gravité élevée : réparer vite.", 300)
+    assert focused.startswith("[…]") and "Gravité élevée : réparer vite." in focused
+    assert focus_excerpt("court", None, 300) == "court"

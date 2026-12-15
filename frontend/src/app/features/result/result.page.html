@@ -1,0 +1,162 @@
+<section class="page">
+  @if (detail(); as d) {
+    <header class="result-header">
+      <div>
+        <h1>Résultat de l'inspection</h1>
+        <p class="muted">{{ d.filename }} — {{ d.created_at | date: 'dd/MM/yyyy HH:mm' }} · n° {{ d.id.slice(0, 8) }}</p>
+      </div>
+      @if (result()?.has_report) {
+        <div class="actions">
+          <a class="button primary" [href]="reportUrl('pdf')" download>Télécharger le PDF</a>
+          <a class="button" [href]="reportUrl('html')" target="_blank" rel="noopener">Rapport HTML</a>
+        </div>
+      }
+    </header>
+
+    @if (d.status === 'failed') {
+      <p class="alert error" role="alert">{{ d.error }} — résultats partiels affichés.</p>
+    } @else if (d.status !== 'done') {
+      <p class="alert">Inspection en cours. <a [routerLink]="['/inspections', d.id, 'suivi']">Voir le suivi</a></p>
+    }
+
+    @if (result(); as r) {
+      @if (r.low_confidence) {
+        <p class="alert warning" role="alert">
+          <strong>Résultat à faible confiance :</strong> des incohérences subsistent après
+          {{ r.retry_count }} cycle(s) de correction. Vérification par un expert nécessaire.
+        </p>
+      } @else if (r.evaluation?.valid && anomalies().length) {
+        <p class="alert success">
+          Résultats validés par l'agent d'évaluation{{ r.retry_count ? ' après ' + r.retry_count + ' correction(s)' : '' }}.
+        </p>
+      }
+
+      <div class="result-grid">
+        <div class="card">
+          <h2>Image annotée</h2>
+          @if (imageUrl(); as url) {
+            <div class="image-wrap">
+              <img [src]="url" alt="Image annotée par gravité" />
+              <svg [attr.viewBox]="viewBox()" preserveAspectRatio="none" aria-hidden="true">
+                @for (a of anomalies(); track a.id) {
+                  <rect
+                    [attr.x]="a.bbox[0]"
+                    [attr.y]="a.bbox[1]"
+                    [attr.width]="boxWidth(a)"
+                    [attr.height]="boxHeight(a)"
+                    [attr.stroke]="severityColor(a.severity)"
+                    [attr.fill]="highlighted() === a.id ? severityColor(a.severity) : 'transparent'"
+                    [class.dim]="highlighted() && highlighted() !== a.id"
+                  />
+                }
+              </svg>
+            </div>
+            <p class="legend">
+              <span class="dot" style="background:#4caf50"></span> faible
+              <span class="dot" style="background:#ffeb3b"></span> modérée
+              <span class="dot" style="background:#ff9800"></span> élevée
+              <span class="dot" style="background:#f44336"></span> critique
+            </p>
+          } @else {
+            <p class="muted">Image annotée indisponible.</p>
+          }
+          <h3>Description de la scène</h3>
+          <p>{{ r.image_description || 'Description indisponible.' }}</p>
+        </div>
+
+        <div class="card">
+          <h2>Anomalies ({{ anomalies().length }})</h2>
+          @if (anomalies().length === 0) {
+            <p class="empty">Aucune anomalie détectée.</p>
+          }
+          <ul class="anomaly-list">
+            @for (a of anomalies(); track a.id) {
+              <li
+                (mouseenter)="highlighted.set(a.id)"
+                (mouseleave)="highlighted.set(null)"
+                [class.active]="highlighted() === a.id"
+                [style.border-left-color]="severityColor(a.severity)"
+              >
+                <div class="anomaly-head">
+                  <strong>{{ a.id }} · {{ anomalyLabel(a.label) }}</strong>
+                  <app-severity-badge [severity]="a.severity" />
+                </div>
+                <div class="muted small">
+                  confiance {{ a.confidence * 100 | number: '1.0-0' }} % · surface {{ a.area_px }} px²
+                  @if (a.length_px) { · longueur {{ a.length_px }} px }
+                  @if (a.timestamp !== undefined && a.timestamp !== null) { · t = {{ a.timestamp | number: '1.1-1' }} s }
+                </div>
+                <p class="small">{{ a.severity_reason }}</p>
+              </li>
+            }
+          </ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Actions recommandées</h2>
+        @if (recommendations().length === 0) {
+          <p class="empty">Aucune action recommandée.</p>
+        } @else {
+          <table class="table">
+            <thead>
+              <tr><th>Priorité</th><th>Anomalie</th><th>Action</th><th>Délai</th><th>Sources</th></tr>
+            </thead>
+            <tbody>
+              @for (reco of recommendations(); track reco.anomaly_id) {
+                <tr>
+                  <td><span class="priority p{{ reco.priority }}">P{{ reco.priority }}</span></td>
+                  <td>{{ reco.anomaly_id }}</td>
+                  <td>
+                    {{ reco.action }}
+                    @if (reco.quote) { <div class="quote">« {{ reco.quote }} »</div> }
+                  </td>
+                  <td>{{ reco.delay || '—' }}</td>
+                  <td class="small">{{ reco.sources.length ? reco.sources.join(', ') : 'aucune' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        }
+      </div>
+
+      <div class="card">
+        <h2>Références techniques citées</h2>
+        @for (ref of citedReferences(); track ref.source + ref.page + ref.score) {
+          <details>
+            <summary>
+              <strong>{{ ref.source }}</strong>
+              @if (ref.page) { , page {{ ref.page }} }
+              <span class="muted small"> — pertinence {{ ref.score | number: '1.2-2' }} — {{ ref.anomalies.join(', ') }}</span>
+            </summary>
+            <blockquote>{{ excerpt(ref) }}</blockquote>
+          </details>
+        } @empty {
+          <p class="empty">Aucune référence citée.</p>
+        }
+      </div>
+
+      @if (issues().length || r.errors.length) {
+        <div class="card">
+          <h2>Contrôles et limites</h2>
+          <ul class="small">
+            @for (issue of issues(); track $index) {
+              <li>
+                @if (issue.blocking) { <strong>Incohérence</strong> } @else { Avertissement }
+                ({{ issue.check }}) : {{ issue.message }}
+              </li>
+            }
+            @for (err of r.errors; track $index) {
+              <li>Incident : {{ err }}</li>
+            }
+          </ul>
+        </div>
+      }
+    }
+  } @else if (error()) {
+    <p class="alert error" role="alert">{{ error() }}</p>
+    <a routerLink="/historique">Retour à l'historique</a>
+  } @else {
+    <p class="muted">Chargement…</p>
+  }
+</section>

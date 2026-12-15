@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from app.agents.evaluation_agent import normalize_text
 from app.agents.rag_agent import NO_REFERENCE_ACTION, RagAgent, build_query
 from app.graph.state import Anomaly
 from app.rag.embeddings import HashingEmbedder, build_embedder, normalize_tokens
@@ -163,7 +164,7 @@ def test_rag_agent_grounded_recommendations(retriever: Retriever, tmp_path: Path
     assert pothole["priority"] == 1
     assert pothole["delay"] == "48 heures"
     assert pothole["sources"] == ["fiche_nids_de_poule.md"]
-    assert pothole["quote"] in update["references"]["A2"][0].excerpt
+    assert normalize_text(pothole["quote"]) in normalize_text(update["references"]["A2"][0].excerpt)
     assert recos[1]["delay"] == "12 mois"
 
 

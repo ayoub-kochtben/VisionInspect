@@ -44,7 +44,7 @@ def cited_references(
                     "source": ref.source,
                     "page": ref.page,
                     "score": ref.score,
-                    "excerpt_short": _shorten(ref.excerpt, 900),
+                    "excerpt_short": focus_excerpt(ref.excerpt, reco.get("quote"), 700),
                     "anomalies": [],
                 },
             )
@@ -52,6 +52,17 @@ def cited_references(
             if anomaly_id not in entry["anomalies"]:
                 entry["anomalies"].append(anomaly_id)
     return sorted(grouped.values(), key=lambda e: -e["score"])
+
+
+def focus_excerpt(excerpt: str, quote: str | None, limit: int) -> str:
+    """Extrait centré sur la citation (si elle est retrouvée), sinon début du texte."""
+    plain = excerpt.replace("**", "")
+    index = plain.find(quote.replace("**", "")[:40]) if quote else -1
+    if index <= 0:
+        return _shorten(plain, limit)
+    start = max(0, index - 200)
+    start = plain.find(" ", start) + 1 if start else 0
+    return "[…] " + _shorten(plain[start:], limit)
 
 
 def _shorten(text: str, limit: int) -> str:

@@ -1,0 +1,63 @@
+<section class="page">
+  <h1>Nouvelle inspection</h1>
+  <p class="muted">
+    Importez une photo de chaussée (JPEG, PNG ou WEBP, 10 Mo max). Cinq agents l'analysent :
+    vision, classification, recherche documentaire, évaluation, rapport.
+  </p>
+
+  <label
+    class="dropzone"
+    [class.dragging]="dragging()"
+    [class.has-file]="file()"
+    (dragover)="onDragOver($event)"
+    (dragleave)="onDragLeave()"
+    (drop)="onDrop($event)"
+  >
+    <input
+      type="file"
+      accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,video/x-msvideo"
+      (change)="onFileInput($event)"
+      data-testid="file-input"
+    />
+    @if (previewUrl(); as url) {
+      @if (isVideo()) {
+        <video [src]="url" class="preview" controls muted></video>
+      } @else {
+        <img [src]="url" class="preview" alt="Aperçu de l'image sélectionnée" />
+      }
+    } @else {
+      <span class="dropzone-text">
+        <strong>Glissez-déposez une image ici</strong><br />
+        ou cliquez pour choisir un fichier
+      </span>
+    }
+  </label>
+
+  @if (file(); as f) {
+    <p class="file-info">
+      {{ f.name }} — {{ (f.size / 1024 / 1024).toFixed(2) }} Mo
+      @if (isVideo()) {
+        <span class="tag">vidéo : analyse image par image</span>
+      }
+      <button type="button" class="link" (click)="clear()">Retirer</button>
+    </p>
+  }
+
+  @if (error(); as message) {
+    <p class="alert error" role="alert">{{ message }}</p>
+  }
+
+  <button
+    type="button"
+    class="primary"
+    [disabled]="!file() || submitting()"
+    (click)="submit()"
+    data-testid="submit"
+  >
+    @if (submitting()) {
+      Envoi en cours…
+    } @else {
+      Lancer l'inspection
+    }
+  </button>
+</section>
