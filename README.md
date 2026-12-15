@@ -11,17 +11,7 @@ knowledge base, checks the overall consistency and produces an HTML/PDF report.
 
 ![Inspection result: longitudinal crack on a real road](docs/screenshots/resultat.jpg)
 
-## Demo
-
-Full run on a real street photo, with YOLO and Qwen running locally: upload → the 5 agents →
-annotated result (longitudinal crack, high severity, located by the vision model) → recommended
-action and the technical document it is based on.
-
-![Demo: upload, analysis by the 5 agents, result](docs/screenshots/demo.gif)
-
 ## Table of contents
-
-- [Demo](#demo)
 
 - [Features](#features)
 - [How it works: the 5 agents](#how-it-works-the-5-agents)
