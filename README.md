@@ -85,6 +85,18 @@ USE_MOCK_LLM=false
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
+Ou, sans clé API ni coût, avec des modèles locaux via [Ollama](https://ollama.com) (Qwen2.5-VL décrit l'image, Qwen2.5 traite les tâches texte) :
+
+```bash
+ollama pull qwen2.5vl:3b
+ollama pull qwen2.5:7b
+```
+
+```
+USE_MOCK_LLM=false
+LLM_PROVIDER=ollama
+```
+
 ## Installation pour le développement
 
 Prérequis : Python 3.11+, Node.js 20+ et Angular CLI.
@@ -146,7 +158,10 @@ Toutes les options passent par des variables d'environnement (ou `.env`) ; aucun
 |---|---|---|
 | `USE_MOCK_LLM` | `true` | Réponses VLM/LLM simulées et déterministes |
 | `ANTHROPIC_API_KEY` | — | Clé API Claude (ou profil `ant auth login`) |
-| `VLM_MODEL` / `LLM_MODEL` | `claude-opus-5-5` | Modèles Claude utilisés |
+| `LLM_PROVIDER` | `claude` | `claude` (API) ou `ollama` (modèles locaux) quand `USE_MOCK_LLM=false` |
+| `VLM_MODEL` / `LLM_MODEL` | `claude-opus-5-5` (Ollama : `qwen2.5vl:3b` / `qwen2.5:7b`) | Modèle de vision / modèle texte |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Adresse du serveur Ollama |
+| `OLLAMA_TIMEOUT_S` | `300` | Délai maximal d'une réponse Ollama (secondes) |
 | `YOLO_WEIGHTS_PATH` | `models/best.pt` | Poids YOLO ; détecteur OpenCV de repli s'ils sont absents |
 | `YOLO_CONF_THRESHOLD` | `0.35` | Seuil de confiance des détections |
 | `VECTORSTORE` | `chroma` | `chroma`, `faiss` ou `memory` |

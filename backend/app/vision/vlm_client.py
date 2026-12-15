@@ -1,4 +1,4 @@
-"""Interface VLM/LLM et implémentations (Claude, mock).
+"""Interface VLM/LLM et implémentations (Claude, Ollama local, mock).
 
 Les agents n'appellent le modèle qu'à travers deux méthodes :
 
@@ -144,6 +144,91 @@ class ClaudeVLMClient(VLMClient):
         return extract_json(text)
 
 
+# --- Ollama (modèles locaux) -----------------------------------------------------
+
+
+OLLAMA_SCENE_SYSTEM = (
+    "Tu analyses des photos de chaussées. Réponds UNIQUEMENT en français, sans aucun "
+    "mot dans une autre langue. Si tu vois des fissures, un réseau de fissures ou des "
+    "trous, mentionne-les explicitement ; n'invente rien qui ne soit pas visible."
+)
+
+
+class OllamaVLMClient(VLMClient):
+    """Implémentation locale via Ollama (ex. Qwen2.5-VL pour l'image, Qwen2.5 pour le texte).
+
+    Aucune clé API ni coût par requête : les modèles tournent sur la machine.
+    Prérequis : `ollama pull <modèle>` pour chacun des deux modèles.
+    """
+
+    name = "ollama"
+
+    def __init__(
+        self,
+        base_url: str,
+        vlm_model: str,
+        llm_model: str,
+        timeout_s: float = 300.0,
+        transport: Any = None,  # httpx.BaseTransport, injecté par les tests
+    ) -> None:
+        import httpx  # dépendance d'anthropic, déjà installée
+
+        self._httpx = httpx
+        self.client = httpx.Client(
+            base_url=base_url.rstrip("/"), timeout=timeout_s, transport=transport
+        )
+        self.vlm_model = vlm_model
+        self.llm_model = llm_model
+        self.name = f"ollama:{vlm_model}+{llm_model}"
+
+    def _chat(self, model: str, messages: list[dict[str, Any]], json_mode: bool = False) -> str:
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": 0.0 if json_mode else 0.2},
+        }
+        if json_mode:
+            body["format"] = "json"
+        try:
+            response = self.client.post("/api/chat", json=body)
+        except self._httpx.TimeoutException as exc:
+            raise LLMError(f"Délai dépassé pour le modèle Ollama « {model} »") from exc
+        except self._httpx.HTTPError as exc:
+            raise LLMError("Ollama injoignable : vérifiez qu'il est lancé (ollama serve)") from exc
+        if response.status_code == 404:
+            raise LLMError(f"Modèle Ollama « {model} » absent : lancez « ollama pull {model} »")
+        if response.status_code >= 400:
+            raise LLMError(f"Erreur Ollama ({response.status_code}) : {response.text[:200]}")
+        try:
+            text = str(response.json()["message"]["content"])
+        except (ValueError, KeyError, TypeError) as exc:
+            raise LLMError("Réponse Ollama inattendue") from exc
+        if not text.strip():
+            raise LLMError("Réponse vide du modèle")
+        return text
+
+    def describe_image(self, image_jpeg: bytes) -> str:
+        data = base64.standard_b64encode(image_jpeg).decode("ascii")
+        messages = [
+            # Les petits modèles locaux glissent parfois vers le chinois ou l'anglais :
+            # la langue est imposée explicitement.
+            {"role": "system", "content": OLLAMA_SCENE_SYSTEM},
+            {"role": "user", "content": SCENE_PROMPT, "images": [data]},
+        ]
+        return self._chat(self.vlm_model, messages)
+
+    def generate_json(
+        self, task: str, system: str, prompt: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        full_system = f"{system}\n\n{UNTRUSTED_CONTENT_NOTICE}\nRéponds uniquement en JSON valide."
+        messages = [
+            {"role": "system", "content": full_system},
+            {"role": "user", "content": prompt},
+        ]
+        return extract_json(self._chat(self.llm_model, messages, json_mode=True))
+
+
 # --- Mock ------------------------------------------------------------------------
 
 
@@ -251,4 +336,11 @@ def _split_action_delay(line: str) -> tuple[str, str | None]:
 def build_vlm_client(settings: Settings) -> VLMClient:
     if settings.use_mock_llm:
         return MockVLMClient()
+    if settings.llm_provider == "ollama":
+        return OllamaVLMClient(
+            settings.ollama_base_url,
+            settings.vlm_model,
+            settings.llm_model,
+            settings.ollama_timeout_s,
+        )
     return ClaudeVLMClient(settings.anthropic_api_key, settings.vlm_model, settings.llm_model)

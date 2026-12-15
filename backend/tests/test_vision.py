@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import base64
+import json
 from pathlib import Path
 
 import cv2
+import httpx
 import numpy as np
 import pytest
 
 from app.agents.vision_agent import VisionAgent, draw_annotations
+from app.config import Settings
 from app.vision.detector import HeuristicDetector, RawDetection, build_detector
 from app.vision.preprocess import (
     ImageLoadError,
@@ -17,7 +21,13 @@ from app.vision.preprocess import (
     resize_max_side,
     skeletonize,
 )
-from app.vision.vlm_client import LLMError, MockVLMClient, build_vlm_client, extract_json
+from app.vision.vlm_client import (
+    LLMError,
+    MockVLMClient,
+    OllamaVLMClient,
+    build_vlm_client,
+    extract_json,
+)
 from tests.conftest import make_detection, make_state
 
 
@@ -121,6 +131,59 @@ def test_extract_json_variants() -> None:
 
 def test_build_vlm_client_mock(test_settings) -> None:  # type: ignore[no-untyped-def]
     assert build_vlm_client(test_settings).name == "mock"
+
+
+# --- Ollama (HTTP simulé, aucun serveur requis) ------------------------------------
+
+
+def _ollama(handler) -> OllamaVLMClient:  # type: ignore[no-untyped-def]
+    return OllamaVLMClient(
+        "http://ollama.test", "qwen2.5vl:3b", "qwen2.5:7b", transport=httpx.MockTransport(handler)
+    )
+
+
+def test_ollama_describe_image_sends_image_to_vision_model() -> None:
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": "Chaussée fissurée."}})
+
+    assert _ollama(handler).describe_image(b"\xff\xd8jpeg") == "Chaussée fissurée."
+    assert seen["model"] == "qwen2.5vl:3b" and seen["stream"] is False
+    assert seen["messages"][-1]["images"] == [base64.b64encode(b"\xff\xd8jpeg").decode()]
+
+
+def test_ollama_generate_json_uses_text_model_in_json_mode() -> None:
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": '{"anomalies": []}'}})
+
+    assert _ollama(handler).generate_json("classify", "sys", "prompt", {}) == {"anomalies": []}
+    assert seen["model"] == "qwen2.5:7b" and seen["format"] == "json"
+
+
+def test_ollama_errors_become_llm_errors() -> None:
+    missing = _ollama(lambda r: httpx.Response(404, json={"error": "model not found"}))
+    with pytest.raises(LLMError, match="ollama pull"):
+        missing.describe_image(b"x")
+
+    def offline(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    with pytest.raises(LLMError, match="injoignable"):
+        _ollama(offline).describe_image(b"x")
+
+
+def test_build_vlm_client_ollama_defaults() -> None:
+    settings = Settings(_env_file=None, use_mock_llm=False, llm_provider="ollama")
+    client = build_vlm_client(settings)
+    assert isinstance(client, OllamaVLMClient)
+    assert (client.vlm_model, client.llm_model) == ("qwen2.5vl:3b", "qwen2.5:7b")
+    claude = Settings(_env_file=None)
+    assert claude.vlm_model == claude.llm_model == "claude-opus-5-5"
 
 
 # --- agent -------------------------------------------------------------------------

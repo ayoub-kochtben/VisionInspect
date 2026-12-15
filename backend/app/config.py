@@ -6,11 +6,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
+# Ollama (local) : un modèle de vision pour décrire l'image, un modèle texte pour le reste
+DEFAULT_OLLAMA_VLM_MODEL = "qwen2.5vl:3b"
+DEFAULT_OLLAMA_LLM_MODEL = "qwen2.5:7b"
 
 
 class Settings(BaseSettings):
@@ -24,7 +27,12 @@ class Settings(BaseSettings):
 
     # LLM / VLM
     use_mock_llm: bool = True
+    # Fournisseur utilisé quand use_mock_llm=false : API Claude ou modèles locaux Ollama
+    llm_provider: Literal["claude", "ollama"] = "claude"
     anthropic_api_key: str | None = None
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_timeout_s: float = Field(default=300.0, gt=0.0)
+    # Vides = valeur par défaut du fournisseur choisi
     vlm_model: str = ""
     llm_model: str = ""
 
@@ -59,10 +67,15 @@ class Settings(BaseSettings):
     video_max_frames: int = Field(default=12, ge=1, le=120)
     max_video_upload_mb: int = Field(default=100, ge=1, le=1000)
 
-    @field_validator("vlm_model", "llm_model")
-    @classmethod
-    def _default_model(cls, value: str) -> str:
-        return value.strip() or DEFAULT_CLAUDE_MODEL
+    @model_validator(mode="after")
+    def _default_models(self) -> Settings:
+        if self.llm_provider == "ollama":
+            defaults = (DEFAULT_OLLAMA_VLM_MODEL, DEFAULT_OLLAMA_LLM_MODEL)
+        else:
+            defaults = (DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_MODEL)
+        self.vlm_model = self.vlm_model.strip() or defaults[0]
+        self.llm_model = self.llm_model.strip() or defaults[1]
+        return self
 
     @field_validator("anthropic_api_key")
     @classmethod

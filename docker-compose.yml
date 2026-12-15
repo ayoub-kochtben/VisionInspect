@@ -10,6 +10,8 @@ services:
         required: false
     environment:
       USE_MOCK_LLM: ${USE_MOCK_LLM:-true}
+      # Ollama tourne sur la machine hôte, pas dans le conteneur
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
       DATABASE_URL: sqlite:////app/data/var/visioninspect.db
       UPLOAD_DIR: data/var/uploads
       OUTPUT_DIR: data/var/outputs
@@ -19,6 +21,8 @@ services:
       - backend-data:/app/data/var
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   frontend:
