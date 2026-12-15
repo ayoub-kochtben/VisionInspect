@@ -180,6 +180,58 @@ def test_ollama_errors_become_llm_errors() -> None:
         _ollama(offline).describe_image(b"x")
 
 
+def test_ollama_retries_once_when_model_loops_or_is_empty() -> None:
+    replies = iter(
+        [
+            httpx.Response(500, json={"error": "prediction aborted, token repeat limit reached"}),
+            httpx.Response(200, json={"message": {"content": "Chaussée fissurée."}}),
+        ]
+    )
+    temperatures: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/generate":  # déchargement du modèle
+            return httpx.Response(200, json={})
+        temperatures.append(json.loads(request.content)["options"]["temperature"])
+        return next(replies)
+
+    assert _ollama(handler).describe_image(b"x") == "Chaussée fissurée."
+    assert len(temperatures) == 2 and temperatures[1] > temperatures[0]
+
+    # sortie réelle d'un Qwen2.5-VL déréglé : déchargement du modèle puis second essai
+    garbled = iter(["@" * 120, "Chaussée saine."])
+    paths: list[str] = []
+
+    def garbled_handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/api/generate":
+            assert json.loads(request.content)["keep_alive"] == 0
+            return httpx.Response(200, json={})
+        return httpx.Response(200, json={"message": {"content": next(garbled)}})
+
+    assert _ollama(garbled_handler).describe_image(b"x") == "Chaussée saine."
+    assert paths == ["/api/chat", "/api/generate", "/api/chat"]
+
+    def empty(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/generate":
+            return httpx.Response(200, json={})
+        return httpx.Response(200, json={"message": {"content": " "}})
+
+    always_empty = _ollama(empty)
+    with pytest.raises(LLMError, match="vide"):
+        always_empty.describe_image(b"x")
+
+    calls: list[int] = []
+
+    def server_error(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(500, json={"error": "out of memory"})
+
+    with pytest.raises(LLMError):
+        _ollama(server_error).describe_image(b"x")
+    assert len(calls) == 1  # erreur non liée à une boucle : pas de second essai
+
+
 def test_strip_cjk() -> None:
     # sortie réelle de Qwen2.5-VL 3B
     text = "L'état général de la chaussée semble良好, sans grandes dégradations visibles."
@@ -260,10 +312,16 @@ def test_vision_agent_vlm_failure_is_not_blocking(tmp_path: Path, samples_dir: P
 class LocatingVLM(MockVLMClient):
     """VLM simulé qui sait localiser (comme Qwen2.5-VL)."""
 
-    def __init__(self, damages: list | Exception) -> None:
+    def __init__(
+        self, damages: list | Exception, description: str = "Un nid-de-poule est visible."
+    ) -> None:
         super().__init__()
         self.damages = damages
+        self.description = description
         self.locate_calls = 0
+
+    def describe_image(self, image_jpeg: bytes) -> str:
+        return self.description
 
     def locate_damages(self, image: np.ndarray):  # type: ignore[no-untyped-def]
         self.locate_calls += 1
@@ -285,6 +343,24 @@ def test_vlm_fallback_when_detector_finds_nothing(tmp_path: Path, samples_dir: P
         (300, 200, 600, 450),
     )
     assert det.area_px > 0
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Chaussée en bon état, sans dégradation visible.",  # décrite saine par le VLM
+        "Revêtement bitumineux sec, marquages nets.",  # aucune dégradation mentionnée
+    ],
+)
+def test_vlm_fallback_skipped_when_description_sees_no_damage(
+    tmp_path: Path, samples_dir: Path, description: str
+) -> None:
+    vlm = LocatingVLM([("pothole", (0, 0, 300, 300))], description)
+    update = VisionAgent(StaticDetector([]), vlm)(
+        make_state(tmp_path, samples_dir / "road_clean.jpg")
+    )
+    assert update["detections"] == []
+    assert vlm.locate_calls == 0
 
 
 def test_vlm_fallback_not_used_when_detector_finds_something(
@@ -332,6 +408,9 @@ def test_parse_damages_rejects_invalid_items() -> None:
         ]
     }
     assert parse_damages(data, 1.0, 1.0, 1000, 1000) == [("pothole", (900, 900, 1000, 1000))]
+    # boîte couvrant presque toute l'image (hallucination observée sur vue de drone)
+    whole = {"damages": [{"label": "pothole", "bbox_2d": [10, 10, 1282, 1282]}]}
+    assert parse_damages(whole, 1.0, 1.0, 1288, 1288) == []
     assert parse_damages({"damages": []}, 1.0, 1.0, 100, 100) == []
     assert parse_damages("texte", 1.0, 1.0, 100, 100) == []
 
@@ -350,8 +429,13 @@ def test_ollama_locate_damages_sends_multiple_of_28_and_rescales() -> None:
         return httpx.Response(200, json={"message": {"content": json.dumps(reply)}})
 
     damages = _ollama(handler).locate_damages(np.zeros((960, 1280, 3), np.uint8))
-    assert sent == {"shape": (952, 1288), "model": "qwen2.5vl:3b", "format": "json"}
-    assert damages == [("pothole", (139, 141, 278, 282))]
+    assert sent == {"shape": (980, 1288), "model": "qwen2.5vl:3b", "format": "json"}
+    assert damages == [("pothole", (139, 137, 278, 274))]
+
+    # petite image : agrandie à 1288 px de grand côté avant envoi
+    damages = _ollama(handler).locate_damages(np.zeros((600, 600, 3), np.uint8))
+    assert sent["shape"] == (1288, 1288)
+    assert damages == [("pothole", (65, 65, 130, 130))]
 
 
 def test_vision_agent_unreadable_image(tmp_path: Path) -> None:

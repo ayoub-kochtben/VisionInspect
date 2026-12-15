@@ -13,6 +13,7 @@ produire une réponse déterministe, ce qui rend chaque agent testable sans clé
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import re
 from abc import ABC, abstractmethod
@@ -43,7 +44,14 @@ UNTRUSTED_CONTENT_NOTICE = (
 
 
 class LLMError(RuntimeError):
-    """Échec d'appel ou réponse inexploitable du modèle."""
+    """Échec d'appel ou réponse inexploitable du modèle.
+
+    `retryable` : un second essai a des chances de réussir (boucle, réponse vide).
+    """
+
+    def __init__(self, message: str, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
 
 
 class VLMClient(ABC):
@@ -162,14 +170,31 @@ OLLAMA_SCENE_SYSTEM = (
 )
 
 
+def is_garbled(text: str) -> bool:
+    """Réponse sans contenu exploitable (ex. « @@@@@@ ») : moins d'un quart de lettres."""
+    visible = [c for c in text if not c.isspace()]
+    return len(visible) >= 8 and sum(c.isalpha() for c in visible) < len(visible) / 4
+
+
+OLLAMA_REPEAT_PENALTY = 1.15
+OLLAMA_MAX_TOKENS = 1024  # largement assez pour 5 phrases ou une réponse JSON
+
 LOCATABLE_LABELS = ("pothole", "alligator_crack", "longitudinal_crack", "transverse_crack")
 MAX_VLM_DAMAGES = 5
+# Au-delà, la « boîte » couvre presque toute la photo : réponse non localisée,
+# typique d'une hallucination (observé sur vues de drone et routes saines).
+MAX_VLM_BOX_RATIO = 0.6
+# Taille d'envoi fixe : les coordonnées de Qwen2.5-VL ne sont fiables qu'autour de
+# cette résolution (petites images : boîtes hors cadre ; images réduites : décalées).
+LOCATE_SIDE = 1288  # multiple de 28
+# En anglais : en français, Qwen2.5-VL 3B répond souvent « aucune dégradation »
+# là où la même consigne en anglais localise correctement (capacité apprise en anglais).
 LOCATE_PROMPT = (
-    "Repère les dégradations de chaussée visibles sur cette photo. Types autorisés : "
-    "pothole (nid-de-poule), alligator_crack (faïençage), longitudinal_crack (fissure dans "
-    "le sens de la route), transverse_crack (fissure en travers). Ne signale que ce qui "
-    'est clairement visible. Réponds uniquement en JSON : {"damages": [{"label": '
-    '"pothole", "bbox_2d": [x1, y1, x2, y2]}]} ; "damages": [] si la chaussée est saine.'
+    "Locate every road surface damage visible in this photo: pothole, alligator_crack "
+    "(network of interconnected cracks), longitudinal_crack (crack along the road), "
+    "transverse_crack (crack across the road). Report only damage that is clearly visible. "
+    'Output JSON: {"damages": [{"label": "pothole", "bbox_2d": [x1, y1, x2, y2]}]}. '
+    'If the road surface is in good condition, output {"damages": []}.'
 )
 
 
@@ -211,8 +236,12 @@ def parse_damages(
             max(0, min(width, round(max(x1, x2) * scale_x))),
             max(0, min(height, round(max(y1, y2) * scale_y))),
         )
-        if bbox[2] - bbox[0] >= 8 and bbox[3] - bbox[1] >= 8:
-            damages.append((str(item["label"]), bbox))
+        box_w, box_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        if box_w < 8 or box_h < 8:
+            continue
+        if box_w * box_h > MAX_VLM_BOX_RATIO * width * height:
+            continue
+        damages.append((str(item["label"]), bbox))
     return damages[:MAX_VLM_DAMAGES]
 
 
@@ -265,11 +294,41 @@ class OllamaVLMClient(VLMClient):
         self.name = f"ollama:{vlm_model}+{llm_model}"
 
     def _chat(self, model: str, messages: list[dict[str, Any]], json_mode: bool = False) -> str:
+        """Appel Ollama, avec une seconde tentative si le modèle boucle ou répond vide.
+
+        Après un long fonctionnement, Qwen2.5-VL 3B peut se dérégler dans Ollama :
+        il ne produit plus que « @@@@… » jusqu'à ce qu'Ollama coupe (« token repeat
+        limit reached »), ou répond vide. Le modèle est alors déchargé de la mémoire
+        (il repart d'un état propre au prochain appel) puis l'appel est rejoué.
+        """
+        temperature = 0.0 if json_mode else 0.2
+        try:
+            return self._chat_once(model, messages, json_mode, temperature)
+        except LLMError as exc:
+            if not exc.retryable:
+                raise
+            logger.info("ollama_retry", extra={"data": {"model": model, "reason": str(exc)}})
+            self._unload(model)
+            return self._chat_once(model, messages, json_mode, temperature + 0.2)
+
+    def _unload(self, model: str) -> None:
+        """Décharge un modèle de la mémoire d'Ollama (keep_alive = 0)."""
+        # En cas d'échec, le second essai échouera et l'erreur sera remontée.
+        with contextlib.suppress(self._httpx.HTTPError):
+            self.client.post("/api/generate", json={"model": model, "keep_alive": 0})
+
+    def _chat_once(
+        self, model: str, messages: list[dict[str, Any]], json_mode: bool, temperature: float
+    ) -> str:
         body: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "stream": False,
-            "options": {"temperature": 0.0 if json_mode else 0.2},
+            "options": {
+                "temperature": temperature,
+                "repeat_penalty": OLLAMA_REPEAT_PENALTY,
+                "num_predict": OLLAMA_MAX_TOKENS,
+            },
         }
         if json_mode:
             body["format"] = "json"
@@ -282,13 +341,18 @@ class OllamaVLMClient(VLMClient):
         if response.status_code == 404:
             raise LLMError(f"Modèle Ollama « {model} » absent : lancez « ollama pull {model} »")
         if response.status_code >= 400:
-            raise LLMError(f"Erreur Ollama ({response.status_code}) : {response.text[:200]}")
+            raise LLMError(
+                f"Erreur Ollama ({response.status_code}) : {response.text[:200]}",
+                retryable="repeat" in response.text,
+            )
         try:
             text = str(response.json()["message"]["content"])
         except (ValueError, KeyError, TypeError) as exc:
             raise LLMError("Réponse Ollama inattendue") from exc
         if not text.strip():
-            raise LLMError("Réponse vide du modèle")
+            raise LLMError("Réponse vide du modèle", retryable=True)
+        if is_garbled(text):
+            raise LLMError("Réponse illisible du modèle", retryable=True)
         return text
 
     def describe_image(self, image_jpeg: bytes) -> str:
@@ -320,12 +384,14 @@ class OllamaVLMClient(VLMClient):
 
     def locate_damages(self, image: np.ndarray) -> list[tuple[str, tuple[int, int, int, int]]]:
         # Qwen2.5-VL renvoie des coordonnées absolues dans l'image qu'il reçoit, découpée
-        # en tuiles de 28 px : on lui envoie des dimensions multiples de 28, à pleine
-        # résolution (une image réduite donne des boîtes nettement décalées).
+        # en tuiles de 28 px : image envoyée à LOCATE_SIDE px de grand côté (agrandie si
+        # besoin), en dimensions multiples de 28, puis boîtes ramenées à l'échelle.
         height, width = image.shape[:2]
-        sent_w = max(28, round(width / 28) * 28)
-        sent_h = max(28, round(height / 28) * 28)
-        sent = cv2.resize(image, (sent_w, sent_h), interpolation=cv2.INTER_AREA)
+        scale = LOCATE_SIDE / max(height, width)
+        sent_w = max(28, round(width * scale / 28) * 28)
+        sent_h = max(28, round(height * scale / 28) * 28)
+        interpolation = cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA
+        sent = cv2.resize(image, (sent_w, sent_h), interpolation=interpolation)
         ok, buffer = cv2.imencode(".jpg", sent, [cv2.IMWRITE_JPEG_QUALITY, 90])
         if not ok:
             raise LLMError("Encodage de l'image impossible")

@@ -8,6 +8,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from app.agents.evaluation_agent import damage_mentions, normalize_text
 from app.domain import CRACK_LABELS, SEVERITY_COLORS_BGR, label_fr
 from app.graph.state import Anomaly, Detection, InspectionState
 from app.logging_utils import agent_step, get_logger
@@ -68,13 +69,19 @@ class VisionAgent:
         self.vlm_fallback = vlm_fallback
 
     def _vlm_fallback(
-        self, image: np.ndarray, errors: list[str]
+        self, image: np.ndarray, description: str | None, errors: list[str]
     ) -> list[tuple[str, tuple[int, int, int, int]]]:
         """Le détecteur n'a rien trouvé : il ne connaît que certaines prises de vue
         (ex. YOLO RDD2022 : vues de route depuis un véhicule, pas les gros plans).
-        Le modèle de vision, s'il sait localiser, sert de second regard."""
+        Le modèle de vision, s'il sait localiser, sert de second regard — seulement si
+        sa propre description affirme une dégradation, pour ne pas inventer de défaut
+        sur une chaussée qu'il décrit lui-même comme saine."""
         if not self.vlm_fallback:
             return []
+        if description is not None:
+            affirmed, _ = damage_mentions(normalize_text(description))
+            if affirmed == 0:
+                return []
         try:
             return self.vlm.locate_damages(image)
         except LLMError as exc:
@@ -87,6 +94,12 @@ class VisionAgent:
             height, width = image.shape[:2]
 
             errors = list(state.get("errors", []))
+            try:
+                description: str | None = self.vlm.describe_image(encode_jpeg(image)).strip()
+            except LLMError as exc:  # la description est utile mais non bloquante
+                description = None
+                errors.append(f"vision: description VLM indisponible ({exc})")
+
             found: list[tuple[str, float, tuple[int, int, int, int], str]] = [
                 (raw.label, raw.confidence, raw.bbox, "detector")
                 for raw in self.detector.detect(image)
@@ -94,7 +107,7 @@ class VisionAgent:
             if not found:
                 found = [
                     (label, VLM_FALLBACK_CONFIDENCE, bbox, "vlm")
-                    for label, bbox in self._vlm_fallback(image, errors)
+                    for label, bbox in self._vlm_fallback(image, description, errors)
                 ]
 
             detections: list[Detection] = []
@@ -116,12 +129,6 @@ class VisionAgent:
             annotated_path = output_dir / "annotated.jpg"
             save_image(annotated_path, draw_annotations(image, detections))
             save_image(output_dir / "processed.jpg", image)
-
-            try:
-                description = self.vlm.describe_image(encode_jpeg(image)).strip()
-            except LLMError as exc:  # la description est utile mais non bloquante
-                description = None
-                errors.append(f"vision: description VLM indisponible ({exc})")
 
             out.update(
                 detections=len(detections),
