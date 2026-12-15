@@ -292,10 +292,15 @@ def test_graph_routes_hallucination_back_to_rag(
     assert final["evaluation"]["valid"] is True
 
 
-def test_focus_excerpt() -> None:
-    from app.agents.report_agent import focus_excerpt
-
-    text = "Intro. " * 80 + "- **Gravité élevée** : réparer vite."
-    focused = focus_excerpt(text, "Gravité élevée : réparer vite.", 300)
-    assert focused.startswith("[…]") and "Gravité élevée : réparer vite." in focused
-    assert focus_excerpt("court", None, 300) == "court"
+def test_report_lists_excerpts_sent_to_llm_without_quote(tmp_path: Path) -> None:
+    state = base_state(tmp_path, [anomaly("high")])
+    other = Reference(source="autre.md", page=3, excerpt="Texte **non cité**.", score=0.3)
+    state["references"]["A1"].append(other)
+    meta = {"detector": "t", "llm": "m", "mock": True, "max_retries": 2}
+    html = Path(ReportAgent(meta)(state)["report_html_path"]).read_text(encoding="utf-8")
+    assert "Documents techniques utilisés" in html
+    assert "A1 · nid-de-poule — 2 extrait(s)" in html
+    assert "[1] fiche.md" in html and "[2] autre.md</b>, page 3" in html
+    assert html.count("source de l&#39;action") + html.count("source de l'action") == 1
+    assert "Texte non cité." in html  # texte complet, sans gras Markdown
+    assert "« Gravité élevée : réparer vite. »" not in html  # plus de citation sous l'action

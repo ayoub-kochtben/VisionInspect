@@ -21,6 +21,7 @@
   .image { text-align: center; margin-top: 8px; }
   .image img { width: 16cm; }
   .small { font-size: 8.5pt; }
+  h3 { font-size: 10pt; margin: 10px 0 2px 0; }
 </style>
 </head>
 <body>
@@ -83,7 +84,7 @@ Une vérification par un expert est nécessaire avant toute décision.</div>
   <tr>
     <td>{{ r.priority }}</td>
     <td>{{ r.anomaly_id }}</td>
-    <td>{{ r.action }}{% if r.quote %}<br><span class="muted small">« {{ r.quote }} »</span>{% endif %}</td>
+    <td>{{ r.action }}</td>
     <td>{{ r.delay or "—" }}</td>
     <td>{{ r.sources|join(", ") if r.sources else "aucune" }}</td>
   </tr>
@@ -93,16 +94,20 @@ Une vérification par un expert est nécessaire avant toute décision.</div>
 <p class="muted">Aucune action recommandée.</p>
 {% endif %}
 
-<h2>Références techniques citées</h2>
-{% if cited_references %}
-  {% for ref in cited_references %}
-  <p class="small"><b>{{ ref.source }}</b>{% if ref.page %}, page {{ ref.page }}{% endif %}
-     — pertinence {{ "%.2f"|format(ref.score) }} — anomalies : {{ ref.anomalies|join(", ") }}</p>
-  <div class="excerpt">{{ ref.excerpt_short }}</div>
+<h2>Documents techniques utilisés</h2>
+<p class="small muted">Pour chaque anomalie, les extraits trouvés dans la base et transmis au modèle pour rédiger l'action.</p>
+{% for group in excerpt_groups %}
+  <h3>{{ group.anomaly_id }} · {{ group.label|label_fr }} — {{ group.excerpts|length }} extrait(s)</h3>
+  {% for ex in group.excerpts %}
+  <p class="small"><b>[{{ ex.index }}] {{ ex.source }}</b>{% if ex.page %}, page {{ ex.page }}{% endif %}
+     — pertinence {{ "%.2f"|format(ex.score) }}{% if ex.cited %} — <b>source de l'action</b>{% endif %}</p>
+  <div class="excerpt">{{ ex.text }}</div>
+  {% else %}
+  <p class="muted">Aucun extrait trouvé dans la base.</p>
   {% endfor %}
 {% else %}
-<p class="muted">Aucune référence citée.</p>
-{% endif %}
+<p class="muted">Aucun document utilisé.</p>
+{% endfor %}
 
 <h2>Confiance et limites</h2>
 <ul class="small">

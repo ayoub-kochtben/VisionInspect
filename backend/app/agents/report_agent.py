@@ -26,47 +26,36 @@ def zone_of(bbox: tuple[int, int, int, int], image_size: tuple[int, int]) -> str
     return "centre" if row == col == "centre" else f"{row} {col}".replace("centre centre", "centre")
 
 
-def cited_references(
-    references: dict[str, list[Reference]], recommendations: list[dict[str, Any]]
+def excerpt_groups(
+    references: dict[str, list[Reference]],
+    recommendations: list[dict[str, Any]],
+    anomalies: list[Anomaly],
 ) -> list[dict[str, Any]]:
-    """Références effectivement citées, regroupées par extrait."""
-    grouped: dict[tuple[str, int | None, str], dict[str, Any]] = {}
+    """Pour chaque anomalie (ordre des recommandations), les extraits trouvés par la
+    recherche et transmis au LLM, numérotés comme il les a reçus."""
+    labels = {a.id: a.label for a in anomalies}
+    groups = []
     for reco in recommendations:
-        anomaly_id = reco.get("anomaly_id")
+        anomaly_id = reco.get("anomaly_id") or ""
         cited = set(reco.get("sources") or [])
-        for ref in references.get(anomaly_id or "", []):
-            if ref.source not in cited:
-                continue
-            key = (ref.source, ref.page, ref.excerpt)
-            entry = grouped.setdefault(
-                key,
-                {
-                    "source": ref.source,
-                    "page": ref.page,
-                    "score": ref.score,
-                    "excerpt_short": focus_excerpt(ref.excerpt, reco.get("quote"), 700),
-                    "anomalies": [],
-                },
-            )
-            entry["score"] = max(entry["score"], ref.score)
-            if anomaly_id not in entry["anomalies"]:
-                entry["anomalies"].append(anomaly_id)
-    return sorted(grouped.values(), key=lambda e: -e["score"])
-
-
-def focus_excerpt(excerpt: str, quote: str | None, limit: int) -> str:
-    """Extrait centré sur la citation (si elle est retrouvée), sinon début du texte."""
-    plain = excerpt.replace("**", "")
-    index = plain.find(quote.replace("**", "")[:40]) if quote else -1
-    if index <= 0:
-        return _shorten(plain, limit)
-    start = max(0, index - 200)
-    start = plain.find(" ", start) + 1 if start else 0
-    return "[…] " + _shorten(plain[start:], limit)
-
-
-def _shorten(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " […]"
+        groups.append(
+            {
+                "anomaly_id": anomaly_id,
+                "label": labels.get(anomaly_id, ""),
+                "excerpts": [
+                    {
+                        "index": index,
+                        "source": ref.source,
+                        "page": ref.page,
+                        "score": ref.score,
+                        "cited": ref.source in cited,
+                        "text": ref.excerpt.replace("**", ""),
+                    }
+                    for index, ref in enumerate(references.get(anomaly_id, []), start=1)
+                ],
+            }
+        )
+    return groups
 
 
 class ReportAgent:
@@ -111,7 +100,9 @@ class ReportAgent:
             "description": state.get("image_description"),
             "anomalies": rows,
             "recommendations": recommendations,
-            "cited_references": cited_references(state.get("references", {}), recommendations),
+            "excerpt_groups": excerpt_groups(
+                state.get("references", {}), recommendations, anomalies
+            ),
             "low_confidence": state.get("low_confidence", False),
             "retry_count": state.get("retry_count", 0),
             "issues": evaluation.get("issues", []),
