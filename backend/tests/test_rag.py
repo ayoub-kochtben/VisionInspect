@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 from app.agents.evaluation_agent import normalize_text
-from app.agents.rag_agent import NO_REFERENCE_ACTION, RagAgent, build_query
-from app.graph.state import Anomaly
+from app.agents.rag_agent import NO_REFERENCE_ACTION, RagAgent, best_quote, build_query
+from app.graph.state import Anomaly, Reference
 from app.rag.embeddings import HashingEmbedder, build_embedder, normalize_tokens
 from app.rag.ingest import build_chunks, chunk_text, count_tokens, ingest_directory, load_documents
 from app.rag.retriever import Retriever
@@ -199,6 +199,36 @@ def test_rag_agent_filters_invalid_source_indices(retriever: Retriever, tmp_path
     llm = ScriptedLLM({"action": "Réparer", "sources": [99, "x"], "quote": "inventé"})
     reco = RagAgent(retriever, llm)(state)["recommendations"][0]
     assert reco["sources"] == []
+
+
+def test_rag_agent_quote_is_the_full_sentence_for_the_severity(
+    retriever: Retriever, tmp_path: Path
+) -> None:
+    # Cas réel Qwen : seule la fin de la phrase (« Délai : 2 semaines. ») était citée
+    state = make_state(tmp_path)
+    state["anomalies"] = [anomaly("A1", "alligator_crack", "critical")]
+    llm = ScriptedLLM({"action": "Purger", "sources": [1], "quote": "Délai : 2 semaines."})
+    update = RagAgent(retriever, llm)(state)
+    quote = update["recommendations"][0]["quote"]
+    assert quote.startswith("Gravité critique : purger la structure")
+    assert quote.endswith("Délai : 2 semaines.")
+    excerpts = [normalize_text(r.excerpt) for r in update["references"]["A1"]]
+    assert any(normalize_text(quote) in e for e in excerpts)  # vérifiable par l'évaluation
+
+
+def test_best_quote_expands_fragment_or_keeps_unknown_quote() -> None:
+    ref = Reference(
+        source="fiche.md",
+        page=None,
+        excerpt="Intro.\n- **Entretien** : colmater les fissures. Délai : 6 mois.",
+        score=0.9,
+    )
+    target = anomaly("A1", "longitudinal_crack", "low")  # aucune ligne « Gravité faible »
+    assert best_quote(target, [ref], "Délai : 6 mois.") == (
+        "Entretien : colmater les fissures. Délai : 6 mois."
+    )
+    assert best_quote(target, [ref], "inventé") == "inventé"  # l'évaluation le signalera
+    assert best_quote(target, [ref], None) is None
 
 
 def test_rag_agent_llm_null_action_means_no_reference(retriever: Retriever, tmp_path: Path) -> None:

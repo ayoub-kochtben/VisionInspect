@@ -46,6 +46,43 @@ def build_query(anomaly: Anomaly) -> str:
     return f"{terms} gravité {severity} réparation"
 
 
+def _excerpt_lines(refs: list[Reference]) -> list[str]:
+    """Lignes des extraits, sans puces ni gras Markdown (restent des sous-chaînes
+    de l'extrait une fois normalisé, donc vérifiables par l'agent d'évaluation)."""
+    lines: list[str] = []
+    for ref in refs:
+        for line in ref.excerpt.splitlines():
+            clean = line.replace("**", "").strip().lstrip("-* ").strip()
+            if clean:
+                lines.append(clean)
+    return lines
+
+
+def best_quote(anomaly: Anomaly, refs: list[Reference], llm_quote: Any) -> str | None:
+    """Citation affichée sous l'action : la phrase complète de la fiche qui la justifie.
+
+    Les petits LLM ne recopient souvent qu'un fragment (ex. « Délai : 2 semaines. »).
+    Ordre de préférence :
+    1. la ligne de l'extrait propre à la gravité de l'anomalie (« Gravité critique : … ») ;
+    2. la ligne complète qui contient la citation du LLM ;
+    3. la citation du LLM telle quelle (l'évaluation signalera si elle est inventée).
+    """
+    lines = _excerpt_lines(refs)
+    severity = SEVERITY_LABELS_FR.get(anomaly.severity or "")
+    if severity:
+        marker = f"gravité {severity}"
+        for line in lines:
+            if line.casefold().startswith(marker):
+                return line[:800]
+    quote = str(llm_quote).replace("**", "").strip() if llm_quote else ""
+    if not quote:
+        return None
+    for line in lines:
+        if quote.casefold() in line.casefold():
+            return line[:800]
+    return quote[:800]
+
+
 class RagAgent:
     def __init__(self, retriever: Retriever, llm: VLMClient) -> None:
         self.retriever = retriever
@@ -140,7 +177,8 @@ class RagAgent:
                 if source not in sources:
                     sources.append(source)
         delay = answer.get("delay")
-        quote = answer.get("quote")
+        cited_refs = [r for r in refs if r.source in sources] or refs
+        quote = best_quote(anomaly, cited_refs, answer.get("quote"))
         return Recommendation(
             anomaly_id=anomaly.id,
             action=str(action)[:800],
