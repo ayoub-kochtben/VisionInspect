@@ -21,6 +21,7 @@ class Detection(BaseModel):
 class Anomaly(Detection):
     severity: Severity | None = None
     severity_reason: str | None = None
+    timestamp: float | None = None  # position dans la vidéo (secondes), sinon None
 
 
 class Reference(BaseModel):

@@ -7,11 +7,12 @@ import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import cv2
 import numpy as np
 
+from app.agents.report_agent import ReportAgent
 from app.config import Settings
 from app.domain import SEVERITY_ORDER, severity_rank
 from app.graph.state import InspectionState, initial_state
@@ -25,6 +26,14 @@ from app.graph.workflow import (
 )
 from app.logging_utils import get_logger
 from app.services.db import InspectionRecord, InspectionRepository
+from app.services.video import (
+    ALLOWED_VIDEO_TYPES,
+    Frame,
+    VideoError,
+    aggregate,
+    extract_frames,
+    sniff_video_type,
+)
 
 logger = get_logger("service")
 
@@ -203,6 +212,149 @@ class InspectionService:
                 result_json=json.dumps(partial, ensure_ascii=False),
                 anomaly_count=len(accumulated.get("anomalies", [])),
             )
+
+    # -- vidéo (phase 9) ------------------------------------------------------------
+
+    def create_video(
+        self, source: BinaryIO, filename: str | None, content_type: str | None
+    ) -> InspectionRecord:
+        """Enregistre une vidéo par blocs (taille limitée) puis vérifie son type réel."""
+        if content_type and content_type not in ALLOWED_VIDEO_TYPES:
+            raise UploadError("Type de vidéo non supporté (MP4, MOV, AVI ou WEBM attendu).", 415)
+        limit = self.settings.max_video_upload_mb * 1024 * 1024
+        inspection_id = uuid.uuid4().hex
+        temporary = self.upload_dir / f"{inspection_id}.part"
+        size = 0
+        header = b""
+        with open(temporary, "wb") as handle:
+            while chunk := source.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    handle.close()
+                    temporary.unlink(missing_ok=True)  # fichier temporaire créé par ce service
+                    raise UploadError(
+                        f"Vidéo trop volumineuse (max {self.settings.max_video_upload_mb} Mo).",
+                        413,
+                    )
+                if len(header) < 16:
+                    header += chunk[:16]
+                handle.write(chunk)
+        real_type = sniff_video_type(header)
+        if size == 0 or real_type is None:
+            temporary.unlink(missing_ok=True)
+            raise UploadError("Le contenu du fichier n'est pas une vidéo MP4/MOV/AVI/WEBM.", 415)
+        stored = temporary.with_suffix(ALLOWED_VIDEO_TYPES[real_type])
+        temporary.rename(stored)
+        output_dir = self.output_root / inspection_id
+        output_dir.mkdir(parents=True, exist_ok=True)
+        record = InspectionRecord(
+            id=inspection_id,
+            kind="video",
+            filename=Path(filename or "video").name[:200],
+            stored_path=str(stored),
+            output_dir=str(output_dir),
+        )
+        return self.repository.add(record)
+
+    def run_video(self, inspection_id: str) -> None:
+        """Extrait les images clés, exécute le graphe sur chacune, agrège un rapport unique."""
+        record = self.repository.get(inspection_id)
+        if record is None:
+            return
+        output_dir = Path(record.output_dir)
+        update = self.repository.update
+        update(
+            inspection_id,
+            status="running",
+            current_step="vision",
+            progress_note="Extraction des images clés…",
+        )
+        try:
+            frames, duration = extract_frames(
+                Path(record.stored_path),
+                output_dir / "frames",
+                self.settings.video_frames_per_second,
+                self.settings.video_max_frames,
+            )
+            agents = self._agents_factory(self.components)
+            per_frame = Agents(
+                vision=agents.vision,
+                classification=agents.classification,
+                rag=agents.rag,
+                evaluation=agents.evaluation,
+                report=lambda state: {"current_step": "report"},  # rapport agrégé à la fin
+            )
+            results: list[tuple[Frame, InspectionState]] = []
+            failures: list[str] = []
+            for frame in frames:
+                note = f"Image {frame.index}/{len(frames)} (t = {frame.timestamp:.1f} s)"
+                tracked = Agents(
+                    **{
+                        name: self._noted(inspection_id, name, note, getattr(per_frame, name))
+                        for name in STEPS
+                    }
+                )
+                frame_dir = output_dir / "frames" / f"{frame.index:03d}"
+                frame_dir.mkdir(parents=True, exist_ok=True)
+                state = initial_state(
+                    inspection_id, str(frame.path), str(frame_dir), record.filename
+                )
+                try:
+                    results.append((frame, build_workflow(tracked).invoke(state)))
+                except Exception as exc:  # une image en échec n'arrête pas la vidéo
+                    failures.append(f"[t = {frame.timestamp:.1f} s] image ignorée : {exc}")
+            if not results:
+                raise VideoError("Aucune image de la vidéo n'a pu être analysée.")
+
+            update(
+                inspection_id,
+                steps_completed="vision,classification,rag,evaluation",
+                current_step="report",
+                progress_note="Agrégation du rapport…",
+            )
+            base = initial_state(
+                inspection_id, record.stored_path, str(output_dir), record.filename
+            )
+            merged, extra = aggregate(
+                results, base, duration, self.settings.video_frames_per_second
+            )
+            merged["errors"] = merged.get("errors", []) + failures
+            reporter = agents.report if isinstance(agents.report, ReportAgent) else None
+            reporter = reporter or ReportAgent(
+                {
+                    "detector": "?",
+                    "llm": "?",
+                    "mock": self.settings.use_mock_llm,
+                    "max_retries": self.settings.max_eval_retries,
+                }
+            )
+            merged.update(reporter.render(merged, extra["montage_path"]))
+            merged.pop("_pdf_engine", None)  # type: ignore[misc]
+            result = serialize_state(merged)
+            result["frames"] = extra["frames"]
+            result["duration"] = duration
+            result["image_size"] = None  # la planche ne correspond pas aux coordonnées des boîtes
+            update(
+                inspection_id,
+                status="done",
+                current_step=None,
+                progress_note=f"{len(results)} image(s) analysée(s) sur {duration:.1f} s",
+                steps_completed=",".join(STEPS),
+                result_json=json.dumps(result, ensure_ascii=False),
+                anomaly_count=len(merged.get("anomalies", [])),
+                max_severity=max_severity(merged.get("anomalies", [])),
+                low_confidence=bool(merged.get("low_confidence")),
+            )
+        except Exception as exc:
+            logger.exception("video_inspection_failed", extra={"data": {"id": inspection_id}})
+            update(inspection_id, status="failed", error=f"Échec de l'analyse vidéo : {exc}")
+
+    def _noted(self, inspection_id: str, name: str, note: str, node: Any) -> Any:
+        def run(state: InspectionState) -> dict[str, Any]:
+            self.repository.update(inspection_id, current_step=name, progress_note=note)
+            return node(state)  # type: ignore[no-any-return]
+
+        return run
 
     # -- lecture -------------------------------------------------------------------
 

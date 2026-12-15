@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, inspect, text
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 
@@ -22,6 +22,7 @@ class InspectionRecord(SQLModel, table=True):
     output_dir: str
     status: str = "pending"  # pending | running | done | failed
     current_step: str | None = None
+    progress_note: str | None = None  # ex. « Image 3/12 » pour une vidéo
     steps_completed: str = ""  # liste séparée par des virgules
     error: str | None = None
     result_json: str | None = None
@@ -37,6 +38,19 @@ class InspectionRepository:
         connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
         self.engine: Engine = create_engine(database_url, connect_args=connect_args)
         SQLModel.metadata.create_all(self.engine)
+        self._add_missing_columns()
+
+    def _add_missing_columns(self) -> None:
+        """Migration minimale : ajoute les colonnes apparues après la création de la base."""
+        existing = {c["name"] for c in inspect(self.engine).get_columns("inspections")}
+        table = InspectionRecord.__table__  # type: ignore[attr-defined]
+        with self.engine.begin() as connection:
+            for column in table.columns:
+                if column.name not in existing:
+                    column_type = column.type.compile(dialect=self.engine.dialect)
+                    connection.execute(
+                        text(f"ALTER TABLE inspections ADD COLUMN {column.name} {column_type}")
+                    )
 
     def add(self, record: InspectionRecord) -> InspectionRecord:
         with Session(self.engine) as session:

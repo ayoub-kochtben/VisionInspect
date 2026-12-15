@@ -81,9 +81,11 @@ export interface InspectionResult {
   has_annotated_image: boolean;
   has_report: boolean;
   frames?: { index: number; timestamp: number; anomaly_count: number }[];
+  duration?: number;
 }
 
 export interface InspectionDetail extends InspectionSummary {
+  progress_note: string | null;
   steps: StepName[];
   steps_completed: StepName[];
   error: string | null;

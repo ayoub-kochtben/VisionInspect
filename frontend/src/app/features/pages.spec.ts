@@ -20,6 +20,7 @@ const DETAIL: InspectionDetail = {
   low_confidence: false,
   created_at: '2026-12-15T10:00:00Z',
   updated_at: '2026-12-15T10:00:05Z',
+  progress_note: null,
   steps: ['vision', 'classification', 'rag', 'evaluation', 'report'],
   steps_completed: ['vision', 'classification', 'rag', 'evaluation', 'report'],
   error: null,

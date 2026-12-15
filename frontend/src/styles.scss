@@ -131,3 +131,8 @@ blockquote { margin: 8px 0 4px; padding: 8px 12px; background: #f6f8fa; border-l
   .table { display: block; overflow-x: auto; }
   .topbar { padding: 10px 14px; gap: 12px; }
 }
+
+/* Vidéo : frise des images analysées */
+.timeline { display: flex; flex-wrap: wrap; gap: 6px; }
+.frame { font-size: 0.78rem; padding: 3px 8px; border-radius: 6px; background: #e8edf3; color: var(--muted); }
+.frame.hit { background: #fff0d9; color: #8a4b00; font-weight: 600; }

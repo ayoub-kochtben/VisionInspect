@@ -114,12 +114,38 @@ def generate(out_dir: Path) -> list[Path]:
     return files
 
 
+def generate_video(
+    images: list[Path],
+    out_path: Path,
+    seconds: float = 8.0,
+    fps: int = 8,
+    size: tuple[int, int] = (640, 480),
+) -> Path:
+    """Vidéo « drone » : défilement vertical sur les images empilées."""
+    strip = np.vstack([cv2.resize(cv2.imread(str(p)), size) for p in images])
+    travel = strip.shape[0] - size[1]
+    total = int(seconds * fps)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
+    if not writer.isOpened():
+        raise RuntimeError("Encodeur vidéo mp4v indisponible")
+    for i in range(total):
+        top = round(travel * i / max(total - 1, 1))
+        writer.write(strip[top : top + size[1]])
+    writer.release()
+    return out_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     default_out = Path(__file__).resolve().parents[1] / "data" / "samples"
     parser.add_argument("--out", type=Path, default=default_out)
     args = parser.parse_args()
-    for path in generate(args.out):
+    files = generate(args.out)
+    order = ["road_clean", "road_longitudinal_crack", "road_pothole_transverse", "road_alligator"]
+    by_name = {p.stem: p for p in files}
+    files.append(generate_video([by_name[n] for n in order], args.out / "road_drive.mp4"))
+    for path in files:
         print(f"écrit : {path}")
 
 

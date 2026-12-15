@@ -58,6 +58,21 @@ async def create_inspection(
     return InspectionCreated(id=record.id, status="pending")
 
 
+@router.post("/inspections/video", response_model=InspectionCreated, status_code=202)
+def create_video_inspection(
+    file: UploadFile,
+    background_tasks: BackgroundTasks,
+    service: InspectionService = Depends(get_service),
+) -> InspectionCreated:
+    """Phase 9 : vidéo (drone, caméra embarquée) analysée image par image."""
+    try:
+        record = service.create_video(file.file, file.filename, file.content_type)
+    except UploadError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    background_tasks.add_task(service.run_video, record.id)
+    return InspectionCreated(id=record.id, status="pending")
+
+
 @router.get("/inspections", response_model=list[InspectionSummary])
 def list_inspections(
     limit: int = Query(default=50, ge=1, le=500),

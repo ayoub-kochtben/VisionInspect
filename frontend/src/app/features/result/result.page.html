@@ -37,19 +37,21 @@
           @if (imageUrl(); as url) {
             <div class="image-wrap">
               <img [src]="url" alt="Image annotée par gravité" />
-              <svg [attr.viewBox]="viewBox()" preserveAspectRatio="none" aria-hidden="true">
-                @for (a of anomalies(); track a.id) {
-                  <rect
-                    [attr.x]="a.bbox[0]"
-                    [attr.y]="a.bbox[1]"
-                    [attr.width]="boxWidth(a)"
-                    [attr.height]="boxHeight(a)"
-                    [attr.stroke]="severityColor(a.severity)"
-                    [attr.fill]="highlighted() === a.id ? severityColor(a.severity) : 'transparent'"
-                    [class.dim]="highlighted() && highlighted() !== a.id"
-                  />
-                }
-              </svg>
+              @if (r.image_size) {
+                <svg [attr.viewBox]="viewBox()" preserveAspectRatio="none" aria-hidden="true">
+                  @for (a of anomalies(); track a.id) {
+                    <rect
+                      [attr.x]="a.bbox[0]"
+                      [attr.y]="a.bbox[1]"
+                      [attr.width]="boxWidth(a)"
+                      [attr.height]="boxHeight(a)"
+                      [attr.stroke]="severityColor(a.severity)"
+                      [attr.fill]="highlighted() === a.id ? severityColor(a.severity) : 'transparent'"
+                      [class.dim]="highlighted() && highlighted() !== a.id"
+                    />
+                  }
+                </svg>
+              }
             </div>
             <p class="legend">
               <span class="dot" style="background:#4caf50"></span> faible
@@ -59,6 +61,16 @@
             </p>
           } @else {
             <p class="muted">Image annotée indisponible.</p>
+          }
+          @if (r.frames?.length) {
+            <h3>Images analysées (vidéo{{ r.duration ? ', ' + (r.duration | number: '1.1-1') + ' s' : '' }})</h3>
+            <div class="timeline">
+              @for (f of r.frames; track f.index) {
+                <span class="frame" [class.hit]="f.anomaly_count > 0" [title]="f.anomaly_count + ' anomalie(s)'">
+                  {{ f.timestamp | number: '1.1-1' }} s · {{ f.anomaly_count }}
+                </span>
+              }
+            </div>
           }
           <h3>Description de la scène</h3>
           <p>{{ r.image_description || 'Description indisponible.' }}</p>

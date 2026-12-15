@@ -32,6 +32,7 @@ export const POLL_INTERVAL_MS = 2000;
           <p class="alert error" role="alert">{{ d.error || "L'inspection a échoué." }}</p>
           <a class="button" [routerLink]="['/inspections', d.id]">Voir les résultats partiels</a>
         } @else if (d.status !== 'done') {
+          @if (d.progress_note) { <p><strong>{{ d.progress_note }}</strong></p> }
           <p class="muted pulse">Analyse en cours… mise à jour automatique toutes les 2 secondes.</p>
         }
       } @else if (error()) {

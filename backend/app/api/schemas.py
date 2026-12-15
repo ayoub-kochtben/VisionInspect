@@ -48,6 +48,7 @@ class InspectionSummary(BaseModel):
 
 
 class InspectionDetail(InspectionSummary):
+    progress_note: str | None
     steps: list[str]
     steps_completed: list[str]
     error: str | None
@@ -58,6 +59,7 @@ class InspectionDetail(InspectionSummary):
         summary = InspectionSummary.from_record(record)
         return cls(
             **summary.model_dump(),
+            progress_note=record.progress_note,
             steps=list(STEPS),
             steps_completed=[s for s in record.steps_completed.split(",") if s],
             error=record.error,

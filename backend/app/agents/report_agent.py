@@ -119,20 +119,28 @@ class ReportAgent:
             "meta": self.meta,
         }
 
+    def render(self, state: InspectionState, annotated: str | None) -> dict[str, Any]:
+        """Écrit le rapport HTML et PDF pour un état donné et une image déjà annotée."""
+        output_dir = Path(state["output_dir"])
+        html = render_html(self.build_context(state, annotated))
+        html_path = output_dir / "report.html"
+        html_path.write_text(html, encoding="utf-8")
+        pdf_path = output_dir / "report.pdf"
+        engine = html_to_pdf(html, pdf_path)
+        return {
+            "annotated_image_path": annotated,
+            "report_html_path": str(html_path),
+            "report_pdf_path": str(pdf_path),
+            "current_step": "report",
+            "_pdf_engine": engine,
+        }
+
     def __call__(self, state: InspectionState) -> dict[str, Any]:
         anomalies = state.get("anomalies", [])
         with agent_step(logger, "report", anomalies=len(anomalies)) as out:
-            output_dir = Path(state["output_dir"])
-            annotated = self._annotate(state, anomalies)
-            html = render_html(self.build_context(state, annotated))
-            html_path = output_dir / "report.html"
-            html_path.write_text(html, encoding="utf-8")
-            pdf_path = output_dir / "report.pdf"
-            engine = html_to_pdf(html, pdf_path)
-            out.update(pdf_engine=engine, low_confidence=state.get("low_confidence", False))
-            return {
-                "annotated_image_path": annotated,
-                "report_html_path": str(html_path),
-                "report_pdf_path": str(pdf_path),
-                "current_step": "report",
-            }
+            update = self.render(state, self._annotate(state, anomalies))
+            out.update(
+                pdf_engine=update.pop("_pdf_engine"),
+                low_confidence=state.get("low_confidence", False),
+            )
+            return update
