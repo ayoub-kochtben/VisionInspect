@@ -6,7 +6,7 @@ import { InspectionApiService } from '../core/inspection-api.service';
 import { InspectionDetail } from '../core/models';
 import { HistoryPage } from './history/history.page';
 import { ProgressPage } from './progress/progress.page';
-import { ResultPage, focusExcerpt } from './result/result.page';
+import { ResultPage } from './result/result.page';
 import { UploadPage } from './upload/upload.page';
 
 const DETAIL: InspectionDetail = {
@@ -145,6 +145,11 @@ describe('ResultPage', () => {
     expect(el.querySelectorAll('svg rect')).toHaveLength(1);
     expect(el.textContent).toContain('Réparation provisoire');
     expect(el.textContent).toContain('fiche_nids_de_poule.md');
+    // pas de citation sous l'action ; extraits transmis au modèle listés par anomalie
+    expect(el.querySelector('.quote')).toBeNull();
+    expect(el.querySelector('.excerpt-group')?.textContent).toContain('A1 · Nid-de-poule');
+    expect(el.querySelector('details summary')?.textContent).toContain('[1] fiche_nids_de_poule.md');
+    expect(el.querySelector('.cited')?.textContent).toContain('source de l');
     const links = Array.from(el.querySelectorAll('a.button')).map((a) => a.getAttribute('href'));
     expect(links).toContain('/api/inspections/insp1/report?format=pdf');
   });
@@ -177,15 +182,5 @@ describe('HistoryPage', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Aucune inspection');
-  });
-});
-
-describe('focusExcerpt', () => {
-  it('centre l’extrait sur la citation', () => {
-    const text = `${'Introduction longue. '.repeat(30)}- **Gravité élevée** : réparer vite.`;
-    const focused = focusExcerpt(text, 'Gravité élevée : réparer vite.');
-    expect(focused.startsWith('[…]')).toBe(true);
-    expect(focused).toContain('Gravité élevée : réparer vite.');
-    expect(focusExcerpt('court', null)).toBe('court');
   });
 });

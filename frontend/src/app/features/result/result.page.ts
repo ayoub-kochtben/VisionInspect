@@ -7,22 +7,11 @@ import { anomalyLabel, severityColor } from '../../core/labels';
 import { Anomaly, InspectionDetail, Reference } from '../../core/models';
 import { SeverityBadge } from '../../shared/severity-badge';
 
-interface CitedReference extends Reference {
-  anomalies: string[];
-  quote: string | null;
-}
-
-/** Extrait centré sur la citation quand elle y figure (sinon début du texte). */
-export function focusExcerpt(excerpt: string, quote: string | null, limit = 420): string {
-  const plain = excerpt.replaceAll('**', '');
-  const index = quote ? plain.indexOf(quote.replaceAll('**', '').slice(0, 40)) : -1;
-  const shorten = (text: string) =>
-    text.length > limit ? `${text.slice(0, limit).replace(/\s+\S*$/, '')} […]` : text;
-  if (index <= 0) {
-    return shorten(plain);
-  }
-  const start = plain.indexOf(' ', Math.max(0, index - 150)) + 1;
-  return `[…] ${shorten(plain.slice(start))}`;
+/** Extraits trouvés par la recherche pour une anomalie : ceux envoyés au LLM. */
+export interface ExcerptGroup {
+  anomalyId: string;
+  label: string;
+  excerpts: { index: number; ref: Reference; cited: boolean; text: string }[];
 }
 
 @Component({
@@ -59,27 +48,23 @@ export class ResultPage implements OnInit {
   );
   protected readonly issues = computed(() => this.result()?.evaluation?.issues ?? []);
 
-  /** Références citées par au moins une recommandation, dédupliquées. */
-  protected readonly citedReferences = computed<CitedReference[]>(() => {
+  /** Pour chaque anomalie (ordre des priorités), les extraits numérotés comme le LLM les a reçus. */
+  protected readonly excerptGroups = computed<ExcerptGroup[]>(() => {
     const result = this.result();
     if (!result) {
       return [];
     }
-    const byKey = new Map<string, CitedReference>();
-    for (const reco of result.recommendations) {
-      for (const ref of result.references[reco.anomaly_id] ?? []) {
-        if (!reco.sources.includes(ref.source)) {
-          continue;
-        }
-        const key = `${ref.source}|${ref.page}|${ref.excerpt.slice(0, 60)}`;
-        const entry = byKey.get(key) ?? { ...ref, anomalies: [], quote: reco.quote };
-        if (!entry.anomalies.includes(reco.anomaly_id)) {
-          entry.anomalies.push(reco.anomaly_id);
-        }
-        byKey.set(key, entry);
-      }
-    }
-    return [...byKey.values()].sort((a, b) => b.score - a.score);
+    const labels = new Map(result.anomalies.map((a) => [a.id, a.label]));
+    return this.recommendations().map((reco) => ({
+      anomalyId: reco.anomaly_id,
+      label: anomalyLabel(labels.get(reco.anomaly_id) ?? ''),
+      excerpts: (result.references[reco.anomaly_id] ?? []).map((ref, i) => ({
+        index: i + 1,
+        ref,
+        cited: reco.sources.includes(ref.source),
+        text: ref.excerpt.replaceAll('**', ''),
+      })),
+    }));
   });
 
   ngOnInit(): void {
@@ -99,9 +84,5 @@ export class ResultPage implements OnInit {
 
   protected boxHeight(a: Anomaly): number {
     return a.bbox[3] - a.bbox[1];
-  }
-
-  protected excerpt(ref: CitedReference): string {
-    return focusExcerpt(ref.excerpt, ref.quote);
   }
 }

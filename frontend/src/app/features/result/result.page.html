@@ -119,10 +119,7 @@
                 <tr>
                   <td><span class="priority p{{ reco.priority }}">P{{ reco.priority }}</span></td>
                   <td>{{ reco.anomaly_id }}</td>
-                  <td>
-                    {{ reco.action }}
-                    @if (reco.quote) { <div class="quote">« {{ reco.quote }} »</div> }
-                  </td>
+                  <td>{{ reco.action }}</td>
                   <td>{{ reco.delay || '—' }}</td>
                   <td class="small">{{ reco.sources.length ? reco.sources.join(', ') : 'aucune' }}</td>
                 </tr>
@@ -133,18 +130,30 @@
       </div>
 
       <div class="card">
-        <h2>Références techniques citées</h2>
-        @for (ref of citedReferences(); track ref.source + ref.page + ref.score) {
-          <details>
-            <summary>
-              <strong>{{ ref.source }}</strong>
-              @if (ref.page) { , page {{ ref.page }} }
-              <span class="muted small"> — pertinence {{ ref.score | number: '1.2-2' }} — {{ ref.anomalies.join(', ') }}</span>
-            </summary>
-            <blockquote>{{ excerpt(ref) }}</blockquote>
-          </details>
+        <h2>Documents techniques utilisés</h2>
+        <p class="muted small">
+          Pour chaque anomalie, les extraits trouvés dans la base et transmis au modèle pour rédiger l'action.
+        </p>
+        @for (group of excerptGroups(); track group.anomalyId) {
+          <h3 class="excerpt-group">
+            {{ group.anomalyId }} · {{ group.label }}
+            <span class="muted small">— {{ group.excerpts.length }} extrait(s)</span>
+          </h3>
+          @for (item of group.excerpts; track item.index) {
+            <details>
+              <summary>
+                <strong>[{{ item.index }}] {{ item.ref.source }}</strong>
+                @if (item.ref.page) { , page {{ item.ref.page }} }
+                <span class="muted small"> — pertinence {{ item.ref.score | number: '1.2-2' }}</span>
+                @if (item.cited) { <span class="cited">source de l'action</span> }
+              </summary>
+              <blockquote>{{ item.text }}</blockquote>
+            </details>
+          } @empty {
+            <p class="empty">Aucun extrait trouvé dans la base.</p>
+          }
         } @empty {
-          <p class="empty">Aucune référence citée.</p>
+          <p class="empty">Aucun document utilisé.</p>
         }
       </div>
 
