@@ -11,7 +11,17 @@ knowledge base, checks the overall consistency and produces an HTML/PDF report.
 
 ![Inspection result: longitudinal crack on a real road](docs/screenshots/resultat.jpg)
 
+## Demo
+
+Full run on a real RDD2022 photo (Japan), with YOLO and Qwen running locally: upload → the
+5 agents → annotated result (alligator cracking and pothole, both critical) → recommended actions
+and the technical documents they are based on.
+
+![Demo: upload, analysis by the 5 agents, result](docs/screenshots/demo.gif)
+
 ## Table of contents
+
+- [Demo](#demo)
 
 - [Features](#features)
 - [How it works: the 5 agents](#how-it-works-the-5-agents)
