@@ -278,16 +278,13 @@ class MockVLMClient(VLMClient):
         results = []
         for item in payload.get("anomalies", []):
             severity = item["rule_severity"]
-            metric = item.get("metric_name", "mesure")
-            value = item.get("metric_value")
-            value_txt = f"{value:.1%}" if isinstance(value, float) else "n/d"
-            reason = (
-                f"{label_fr(item['label']).capitalize()} : {metric} de {value_txt}, "
-                f"ce qui correspond à une gravité {SEVERITY_LABELS_FR[severity]} selon les règles."
+            comment = (
+                f"Gravité {SEVERITY_LABELS_FR[severity]} conforme aux règles pour ce type de "
+                f"dégradation ({label_fr(item['label'])})."
             )
-            if item.get("borderline"):
-                reason += " Cas limite : valeur proche d'un seuil, niveau des règles conservé."
-            results.append({"id": item["id"], "severity": severity, "reason": reason})
+            if len(item.get("allowed", [])) > 1:
+                comment += " Cas limite : valeur proche d'un seuil, niveau des règles conservé."
+            results.append({"id": item["id"], "severity": severity, "comment": comment})
         return {"anomalies": results}
 
     @staticmethod

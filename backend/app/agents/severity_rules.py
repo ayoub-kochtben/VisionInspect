@@ -30,6 +30,9 @@ class RuleResult:
     value: float
     borderline: bool
     reason: str
+    # Niveaux que l'affinage LLM peut retenir : la gravité des règles, plus au plus
+    # le niveau voisin situé du côté d'un seuil tout proche (jamais à l'opposé).
+    allowed: tuple[Severity, ...] = ()
 
 
 class SeverityRules:
@@ -100,6 +103,7 @@ class SeverityRules:
         if rule.min_severity and severity_rank(severity) < severity_rank(rule.min_severity):
             severity = rule.min_severity
             floor_applied = True
+        allowed = self._allowed_levels(value, severity, rule)
         near_threshold = any(
             abs(value - threshold) <= self.borderline_margin * threshold
             for threshold in rule.thresholds.values()
@@ -113,7 +117,31 @@ class SeverityRules:
         )
         if floor_applied:
             reason += f" ; niveau plancher « {rule.min_severity} » pour ce type"
-        return RuleResult(severity, rule.metric, value, borderline, reason)
+        return RuleResult(severity, rule.metric, value, borderline, reason, allowed)
+
+    def _allowed_levels(
+        self, value: float, severity: Severity, rule: LabelRule
+    ) -> tuple[Severity, ...]:
+        """Gravités défendables au vu de la mesure.
+
+        - juste au-dessus du seuil qui fixe le niveau actuel : on peut descendre d'un cran ;
+        - juste en dessous du seuil suivant : on peut monter d'un cran.
+        Une mesure nettement au-delà d'un seuil ne peut pas être contredite, même si la
+        confiance de détection est faible, et le niveau plancher est toujours respecté.
+        """
+        rank = severity_rank(severity)
+        levels = {rank}
+        for level in ("medium", "high", "critical"):
+            threshold = rule.thresholds[level]
+            if threshold <= 0 or abs(value - threshold) > self.borderline_margin * threshold:
+                continue
+            level_rank = severity_rank(level)
+            if value >= threshold and level_rank == rank:
+                levels.add(rank - 1)
+            elif value < threshold and level_rank == rank + 1:
+                levels.add(rank + 1)
+        floor = severity_rank(rule.min_severity) if rule.min_severity else 0
+        return tuple(severity_from_rank(r) for r in sorted(levels) if r >= max(0, floor))
 
     @staticmethod
     def clamp(candidate: str | None, reference: Severity, max_shift: int) -> Severity:

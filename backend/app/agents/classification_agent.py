@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from app.agents.severity_rules import METRIC_LABELS_FR, SeverityRules
-from app.domain import SEVERITY_ORDER, label_fr
+from app.domain import SEVERITY_LABELS_FR, SEVERITY_ORDER, label_fr
 from app.graph.state import Anomaly, InspectionState
 from app.logging_utils import agent_step, get_logger
 from app.vision.vlm_client import LLMError, VLMClient
@@ -15,10 +16,22 @@ logger = get_logger("agent.classification")
 
 SYSTEM_PROMPT = (
     "Tu es un expert en pathologie des chaussées. Pour chaque anomalie détectée, tu "
-    "confirmes ou ajustes la gravité proposée par les règles (low, medium, high, "
-    "critical) en restant dans les valeurs autorisées, et tu rédiges une justification "
-    "factuelle d'une ou deux phrases en français."
+    "confirmes la gravité proposée par les règles ou tu choisis une autre valeur de sa "
+    "liste `allowed` (et uniquement de cette liste). Tu ajoutes un commentaire "
+    "qualitatif d'une phrase en français (aspect, risque d'évolution) SANS AUCUN "
+    "chiffre ni pourcentage : les mesures sont déjà citées par le système."
 )
+
+COMMENT_MAX_CHARS = 300
+
+
+def _usable_comment(answer: dict[str, Any]) -> str:
+    """Commentaire du LLM, écarté s'il contient des chiffres (souvent faux chez les
+    petits modèles) : les valeurs et seuils sont toujours écrits par le code."""
+    comment = str(answer.get("comment") or answer.get("reason") or "").strip()
+    if not comment or re.search(r"\d", comment):
+        return ""
+    return comment[:COMMENT_MAX_CHARS]
 
 
 class ClassificationAgent:
@@ -48,11 +61,7 @@ class ClassificationAgent:
                 result = self.rules.evaluate(det, image_size)
                 rule_results[det.id] = result
                 # Anomalie signalée par l'évaluation : on revient strictement aux règles.
-                shift = 0 if det.id in flagged else (1 if result.borderline else 0)
-                ref_rank = SEVERITY_ORDER.index(result.severity)
-                allowed = list(
-                    SEVERITY_ORDER[max(0, ref_rank - shift) : min(4, ref_rank + shift + 1)]
-                )
+                allowed = [result.severity] if det.id in flagged else list(result.allowed)
                 items.append(
                     {
                         "id": det.id,
@@ -88,12 +97,21 @@ class ClassificationAgent:
             for det, item in zip(detections, items, strict=True):
                 rule = rule_results[det.id]
                 answer = llm_answers.get(det.id, {})
-                max_shift = 1 if len(item["allowed"]) > 1 else 0
-                severity = SeverityRules.clamp(answer.get("severity"), rule.severity, max_shift)
+                candidate = answer.get("severity")
+                severity = candidate if candidate in item["allowed"] else rule.severity
                 adjusted += severity != rule.severity
-                reason = str(answer.get("reason") or "").strip()
-                if not reason:
-                    reason = f"{label_fr(det.label).capitalize()} : {rule.reason}."
+                # Justification : mesures et seuils écrits par le code (toujours exacts),
+                # éventuel ajustement explicité, puis commentaire qualitatif du LLM.
+                reason = f"{label_fr(det.label).capitalize()} : {rule.reason}"
+                if severity != rule.severity:
+                    reason += (
+                        f" ; niveau ajusté de « {SEVERITY_LABELS_FR[rule.severity]} » à "
+                        f"« {SEVERITY_LABELS_FR[severity]} » (valeur proche d'un seuil)"
+                    )
+                reason += "."
+                comment = _usable_comment(answer)
+                if comment:
+                    reason += f" {comment}"
                 anomalies.append(
                     Anomaly(**det.model_dump(), severity=severity, severity_reason=reason[:600])
                 )
@@ -116,13 +134,14 @@ class ClassificationAgent:
             "Anomalies (JSON) :",
             json.dumps(items, ensure_ascii=False, indent=1),
             "",
-            "Pour chaque anomalie, choisis `severity` dans sa liste `allowed` et rédige `reason`.",
+            "Pour chaque anomalie, choisis `severity` dans sa liste `allowed` (si la liste "
+            "n'a qu'une valeur, reprends-la) et rédige `comment` sans aucun chiffre.",
         ]
         if feedback:
             parts += ["", "Problèmes relevés lors d'une vérification précédente :"]
             parts += [f"- {message}" for message in feedback]
         parts += [
             "",
-            'Format : {"anomalies": [{"id": "A1", "severity": "medium", "reason": "..."}]}',
+            'Format : {"anomalies": [{"id": "A1", "severity": "medium", "comment": "..."}]}',
         ]
         return "\n".join(parts)

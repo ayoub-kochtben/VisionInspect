@@ -82,15 +82,62 @@ class ScriptedLLM(MockVLMClient):
         return self.answer
 
 
-def test_llm_can_adjust_borderline_case_by_one_level_only(
-    rules: SeverityRules, tmp_path: Path
+@pytest.mark.parametrize(
+    ("asked", "expected"),
+    [
+        ("medium", "medium"),  # un cran vers le seuil tout proche : accepté
+        ("low", "high"),  # deux crans : refusé, niveau des règles conservé
+        ("critical", "high"),  # sens opposé au seuil proche : refusé
+    ],
+)
+def test_llm_can_only_move_towards_the_nearby_threshold(
+    rules: SeverityRules, tmp_path: Path, asked: str, expected: str
 ) -> None:
     # 430 / 1414 = 30,4 % : juste au-dessus du seuil "high" (30 %) -> cas limite
     det = make_detection("A1", "longitudinal_crack", (0, 0, 5, 430), 0.9, 430)
-    llm = ScriptedLLM({"anomalies": [{"id": "A1", "severity": "low", "reason": "fine"}]})
+    llm = ScriptedLLM({"anomalies": [{"id": "A1", "severity": asked, "comment": "fine"}]})
     update = run(ClassificationAgent(rules, llm), tmp_path, [det])
-    # "low" demandé, mais borné à ±1 niveau autour de "high"
-    assert update["anomalies"][0].severity == "medium"
+    anomaly = update["anomalies"][0]
+    assert anomaly.severity == expected
+    assert ("niveau ajusté" in anomaly.severity_reason) == (expected != "high")
+
+
+def test_just_below_threshold_allows_one_level_up(rules: SeverityRules) -> None:
+    # 400 / 1414 = 28,3 % : juste sous le seuil "high" (30 %)
+    det = make_detection("A1", "longitudinal_crack", (0, 0, 5, 400), 0.9, 400)
+    assert rules.evaluate(det, IMAGE_SIZE).allowed == ("medium", "high")
+
+
+def test_low_confidence_cannot_contradict_a_clear_measurement(
+    rules: SeverityRules, tmp_path: Path
+) -> None:
+    # Cas réel Qwen : 15,3 % (seuil moyen 10 %), confiance 46 % -> le LLM proposait "low"
+    det = make_detection("A1", "longitudinal_crack", (0, 0, 5, 216), 0.46, 216)
+    assert rules.evaluate(det, IMAGE_SIZE).allowed == ("medium",)
+    llm = ScriptedLLM({"anomalies": [{"id": "A1", "severity": "low", "comment": "x"}]})
+    assert run(ClassificationAgent(rules, llm), tmp_path, [det])["anomalies"][0].severity == (
+        "medium"
+    )
+
+
+def test_floor_severity_is_never_crossed(rules: SeverityRules) -> None:
+    # faïençage 145x145 = 2,1 % : juste au-dessus du seuil moyen, mais plancher "medium"
+    det = make_detection("A1", "alligator_crack", (0, 0, 145, 145), 0.9)
+    assert rules.evaluate(det, IMAGE_SIZE).allowed == ("medium",)
+
+
+def test_reason_numbers_come_from_rules_not_from_llm(rules: SeverityRules, tmp_path: Path) -> None:
+    det = make_detection("A1", "longitudinal_crack", (0, 0, 5, 280), 0.9, 280)
+    wrong = "La longueur de 15,3 % est inférieure au seuil de 10 %."
+    llm = ScriptedLLM({"anomalies": [{"id": "A1", "severity": "medium", "comment": wrong}]})
+    reason = run(ClassificationAgent(rules, llm), tmp_path, [det])["anomalies"][0].severity_reason
+    assert "19.8%" in reason and "moyen 10.0%" in reason
+    assert wrong not in reason  # commentaire chiffré écarté
+
+    good = "Fissure ouverte, risque d'infiltration d'eau."
+    llm = ScriptedLLM({"anomalies": [{"id": "A1", "severity": "medium", "comment": good}]})
+    reason = run(ClassificationAgent(rules, llm), tmp_path, [det])["anomalies"][0].severity_reason
+    assert reason.endswith(good)
 
 
 def test_llm_cannot_change_clear_case(rules: SeverityRules, tmp_path: Path) -> None:
