@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Secrets
+.env
+
+# Données générées
+backend/data/vectorstore/*
+!backend/data/vectorstore/.gitkeep
+backend/data/uploads/
+backend/data/outputs/
+backend/data/*.db
+backend/models/*
+!backend/models/.gitkeep
+backend/runs/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+frontend/coverage/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

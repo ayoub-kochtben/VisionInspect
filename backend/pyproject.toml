@@ -1,0 +1,71 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "visioninspect-ai"
+version = "1.0.0"
+description = "Inspection automatique d'infrastructures routières par agents IA (LangGraph)"
+readme = "../README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "python-multipart>=0.0.9",
+    "langgraph>=0.2",
+    "anthropic>=0.70",
+    "opencv-python-headless>=4.9",
+    "numpy>=1.26",
+    "pyyaml>=6.0",
+    "jinja2>=3.1",
+    "sqlmodel>=0.0.21",
+    "xhtml2pdf>=0.2.16",
+    "chromadb>=0.5",
+    "pypdf>=4.0",
+]
+
+[project.optional-dependencies]
+# Modèles lourds (torch) : YOLO réel et embeddings sémantiques
+ml = [
+    "ultralytics>=8.2",
+    "sentence-transformers>=3.0",
+]
+faiss = ["faiss-cpu>=1.8"]
+pdf = ["weasyprint>=62"]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "httpx>=0.27",
+    "ruff>=0.5",
+    "black>=24.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/vision/detector_yolo.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
