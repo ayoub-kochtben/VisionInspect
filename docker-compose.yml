@@ -1,0 +1,34 @@
+# Démo complète : `docker compose up` puis http://localhost:8080
+services:
+  backend:
+    build:
+      context: ./backend
+      args:
+        INSTALL_ML: ${INSTALL_ML:-false}
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      USE_MOCK_LLM: ${USE_MOCK_LLM:-true}
+      DATABASE_URL: sqlite:////app/data/var/visioninspect.db
+      UPLOAD_DIR: data/var/uploads
+      OUTPUT_DIR: data/var/outputs
+      VECTORSTORE_PATH: data/var/vectorstore
+      CORS_ORIGINS: http://localhost:8080,http://localhost:4200
+    volumes:
+      - backend-data:/app/data/var
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  backend-data:

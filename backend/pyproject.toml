@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "visioninspect-ai"
 version = "1.0.0"
 description = "Inspection automatique d'infrastructures routières par agents IA (LangGraph)"
-readme = "../README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
