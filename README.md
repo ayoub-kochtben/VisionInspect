@@ -1,67 +1,81 @@
 # VisionInspect AI
 
-Inspection automatique de chaussées à partir de photos (et de vidéos de drone) par **5 agents IA orchestrés avec LangGraph** : détection des dégradations, classification de leur gravité, recherche de références techniques (RAG), contrôle de cohérence et génération d'un rapport HTML/PDF.
+**Inspection automatique de chaussées par 5 agents IA orchestrés avec LangGraph.**
+On dépose une photo (ou une vidéo de drone) d'une route : le système repère les dégradations
+(fissures, faïençage, nids-de-poule), évalue leur gravité, cherche les réparations adaptées dans
+une base documentaire, vérifie la cohérence de l'ensemble et produit un rapport HTML/PDF.
 
-> Projet de démonstration technique (portfolio). Il fonctionne **sans clé API ni GPU** grâce au mode simulé (`USE_MOCK_LLM=true`).
+> Projet de démonstration technique (portfolio). Il tourne **entièrement en local et
+> gratuitement** (YOLO + Qwen via Ollama), avec Claude en option, et dispose d'un **mode simulé**
+> qui fonctionne sans GPU, sans modèle et sans clé API.
 
 ![Résultat d'une inspection](docs/screenshots/resultat.jpg)
 
 ## Sommaire
 
 - [Fonctionnalités](#fonctionnalités)
-- [Architecture](#architecture)
-- [Démarrage rapide (Docker)](#démarrage-rapide-docker)
-- [Installation pour le développement](#installation-pour-le-développement)
+- [Comment ça marche : les 5 agents](#comment-ça-marche--les-5-agents)
+- [Modèles utilisés](#modèles-utilisés)
+- [Installation](#installation)
 - [Utilisation](#utilisation)
 - [Configuration](#configuration)
 - [Tests et qualité](#tests-et-qualité)
-- [Choix effectués et écarts au cahier des charges](#choix-effectués-et-écarts-au-cahier-des-charges)
+- [Structure du dépôt](#structure-du-dépôt)
 - [Limites connues](#limites-connues)
+- [Crédits et licences](#crédits-et-licences)
 
 ## Fonctionnalités
 
-- **Upload** d'une image (JPEG, PNG ou WEBP, 10 Mo max) par glisser-déposer, avec aperçu.
-- **Suivi en temps réel** des 5 étapes (polling toutes les 2 s).
-- **Résultat** : image annotée (couleurs par gravité : vert, jaune, orange, rouge), anomalies avec mesures et justification, recommandations triées par priorité, références documentaires citées, téléchargement du rapport **PDF** et **HTML**.
+- **Upload** d'une image (JPEG, PNG, WEBP, 10 Mo max) par glisser-déposer, ou d'une **vidéo**
+  (MP4, MOV, AVI, WEBM : 1 image analysée par seconde, rapport unique horodaté).
+- **Suivi en temps réel** des 5 étapes de l'analyse.
+- **Résultat** : image annotée (couleur par gravité), anomalies avec mesures et justification,
+  actions recommandées triées par priorité, extraits de documents utilisés, rapport **PDF** et **HTML**.
 - **Historique** des inspections (SQLite).
-- **Boucle de correction** : l'agent d'évaluation renvoie le travail à l'agent fautif (2 fois maximum), sinon le rapport est marqué « faible confiance ».
-- **RAG sourcé** : chaque recommandation cite ses sources ; sans extrait pertinent, le système répond « aucune référence trouvée dans la base » au lieu d'inventer.
-- **Vidéo / drone** (phase 9) : extraction d'1 image par seconde, analyse de chaque image, rapport unique avec position temporelle des anomalies.
+- **Fiabilité** : boucle de correction entre agents, recommandations toujours sourcées
+  (« aucune référence trouvée » plutôt qu'une invention), chiffres écrits par le code et non par le LLM.
 
 | Vidéo de drone analysée | Recommandations et références | Historique |
 |---|---|---|
 | ![Vidéo](docs/screenshots/video.jpg) | ![Recommandations](docs/screenshots/recommandations.jpg) | ![Historique](docs/screenshots/historique.jpg) |
 
-## Architecture
+## Comment ça marche : les 5 agents
 
 ```
 Angular (UI)  ──HTTP──►  FastAPI  ──►  Graphe LangGraph
-                                          │
-        ┌─────────────────────────────────┤
-        ▼            ▼            ▼       ▼            ▼
-   Vision Agent  Classification  RAG   Evaluation   Report
-   (YOLO+OpenCV   Agent          Agent   Agent       Agent
-    +VLM)         (règles YAML    │        │         (Jinja2 →
-                   + LLM)         ▼        └─ boucle  HTML/PDF)
-                              ChromaDB        de correction
+
+START → Vision → Classification → RAG → Évaluation ─┬─(valide)───────────────► Rapport → END
+                                                    └─(incohérent, ≤ 2 retours)─► Classification | RAG
 ```
 
-```
-START → vision → classification → rag → evaluation ─┬─(valide)──────────────► report → END
-                                                    └─(invalide, ≤ 2 retours)─► classification | rag
-```
+| # | Agent | Ce qu'il fait | Outils |
+|---|---|---|---|
+| 1 | **Vision** | Trouve *où* sont les défauts (cadres, mesures) et décrit la scène en texte. Si le détecteur ne trouve rien (ex. gros plan), le modèle de vision localise lui-même les défauts. | YOLOv8s RDD2022, OpenCV, Qwen2.5-VL |
+| 2 | **Classification** | Donne une gravité (faible → critique) par règles de seuils ; le LLM ne peut l'ajuster que d'un cran vers un seuil tout proche et ajoute un commentaire. | `severity_rules.yaml`, Qwen2.5 |
+| 3 | **RAG** | Cherche dans les fiches techniques les extraits correspondant au défaut et à sa gravité, puis rédige l'action et le délai à partir de ces seuls extraits. | ChromaDB, Qwen2.5 |
+| 4 | **Évaluation** | Contrôle la cohérence (gravité / mesures, sources réelles, citations mot pour mot, accord YOLO / description) et renvoie le travail à l'agent fautif. | règles en code |
+| 5 | **Rapport** | Image annotée par gravité et rapport HTML / PDF. | Jinja2, xhtml2pdf / WeasyPrint |
 
-| Agent | Rôle | Fichier |
+Le détail (état partagé, contrat de chaque agent, sécurité) est dans
+[docs/architecture.md](docs/architecture.md).
+
+## Modèles utilisés
+
+| Rôle | Modèle par défaut | Où il tourne |
 |---|---|---|
-| Vision | CLAHE OpenCV, détection YOLO (ou repli OpenCV), mesures (aire, longueur par squelettisation), annotation, description VLM | `backend/app/agents/vision_agent.py` |
-| Classification | Règles déterministes (`config/severity_rules.yaml`) + affinage LLM borné à ±1 niveau sur les cas limites | `backend/app/agents/classification_agent.py` |
-| RAG | Requête par anomalie (top-k = 4, seuil de score), recommandation produite uniquement à partir des extraits | `backend/app/agents/rag_agent.py` |
-| Évaluation | 5 contrôles de cohérence, routage vers l'agent fautif, limite de 2 itérations | `backend/app/agents/evaluation_agent.py` |
-| Rapport | Image annotée par gravité, rapport HTML (Jinja2) et PDF | `backend/app/agents/report_agent.py` |
+| Détection des défauts | [YOLOv8s entraîné sur RDD2022](https://huggingface.co/dronefreak/rdd2022-yolov8s) (mAP@50 ≈ 61 %) | local (CPU ou GPU) |
+| Description de l'image + localisation de repli | Qwen2.5-VL 3B | local, via [Ollama](https://ollama.com) |
+| Tâches texte (gravité, recommandations) | Qwen2.5 7B | local, via Ollama |
+| Alternative | Claude (API Anthropic) | cloud, clé API |
+| Mode simulé | réponses déterministes + détecteur OpenCV | local, sans modèle |
 
-Le détail (état partagé, contrats de chaque agent, sécurité) est dans [docs/architecture.md](docs/architecture.md).
+YOLO reconnaît 4 classes : fissure longitudinale, fissure transversale, faïençage, nid-de-poule.
+Il a appris sur des vues de route prises depuis un véhicule ; sur un **gros plan**, c'est
+Qwen2.5-VL qui prend le relais (défaut marqué « détecté par le modèle de vision »).
 
-## Démarrage rapide (Docker)
+## Installation
+
+### Option 1 : Docker (mode simulé, le plus rapide)
 
 ```bash
 docker compose up --build
@@ -70,143 +84,153 @@ docker compose up --build
 - Interface : <http://localhost:8080>
 - API et documentation OpenAPI : <http://localhost:8000/docs>
 
-Si un port est déjà occupé : `FRONTEND_PORT=8081 BACKEND_PORT=8001 docker compose up --build`.
+Pour inclure YOLO et sentence-transformers (image d'environ 2 Go) :
+`INSTALL_ML=true docker compose up --build`.
 
-Par défaut, l'image backend est légère (mode simulé, détecteur OpenCV, embeddings par hachage). Pour inclure YOLO et sentence-transformers (torch CPU, image d'environ 2 Go) :
+### Option 2 : installation locale complète (YOLO + Qwen)
 
-```bash
-INSTALL_ML=true docker compose up --build
-```
-
-Pour utiliser Claude au lieu des réponses simulées, créez un fichier `.env` à la racine (voir `.env.example`) :
-
-```
-USE_MOCK_LLM=false
-ANTHROPIC_API_KEY=sk-ant-...
-```
-
-Ou, sans clé API ni coût, avec des modèles locaux via [Ollama](https://ollama.com) (Qwen2.5-VL décrit l'image, Qwen2.5 traite les tâches texte) :
+Prérequis : Python 3.11+, Node.js 20+, [Ollama](https://ollama.com).
 
 ```bash
+# 1. Backend
+cd backend
+python -m venv .venv
+.venv/Scripts/activate              # Windows ; Linux/macOS : source .venv/bin/activate
+pip install -e ".[dev,ml]"
+
+# 2. Poids YOLO RDD2022 (22 Mo, non versionnés)
+curl -L -o models/best.pt https://huggingface.co/dronefreak/rdd2022-yolov8s/resolve/main/best.pt
+
+# 3. Modèles locaux
 ollama pull qwen2.5vl:3b
 ollama pull qwen2.5:7b
 ```
+
+Créez un fichier `.env` à la racine du dépôt (voir [.env.example](.env.example)) :
 
 ```
 USE_MOCK_LLM=false
 LLM_PROVIDER=ollama
 ```
 
-## Installation pour le développement
-
-Prérequis : Python 3.11+, Node.js 20+ et Angular CLI.
+Puis lancez les deux serveurs :
 
 ```bash
 # Backend
 cd backend
-python -m venv .venv
-.venv/Scripts/activate            # Windows ; sous Linux/macOS : source .venv/bin/activate
-pip install -e ".[dev]"           # ajouter ,ml pour YOLO + sentence-transformers
-python scripts/generate_samples.py   # régénère les images et la vidéo d'exemple
-python scripts/ingest_docs.py        # indexe data/docs (fait aussi automatiquement au démarrage)
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --port 8000
 
 # Frontend (autre terminal)
 cd frontend
 npm install
-npm start                         # http://localhost:4200 (proxy /api vers :8000)
+npm start                           # http://localhost:4200
 ```
+
+Pour utiliser **Claude** à la place de Qwen : `LLM_PROVIDER=claude` et `ANTHROPIC_API_KEY=sk-ant-...`.
 
 ## Utilisation
 
-1. Ouvrez l'interface et déposez une image : de préférence une photo réelle de `backend/data/samples/real/` (8 photos RDD2022 de 6 pays, voir [SOURCES.md](backend/data/samples/real/SOURCES.md)), ou une image synthétique de `backend/data/samples/` (ou la vidéo `road_drive.mp4`).
-2. Cliquez sur « Lancer l'inspection » : la page de suivi affiche l'avancement des 5 agents.
-3. La page de résultat s'ouvre automatiquement. Survolez une anomalie pour la mettre en évidence sur l'image.
-4. Téléchargez le rapport PDF ou HTML.
+1. Ouvrez <http://localhost:4200> et déposez une image. Des **photos réelles** sont fournies dans
+   [backend/data/samples/real/](backend/data/samples/real/) : 8 photos RDD2022 de 6 pays
+   (Inde, Japon, Norvège, Rép. tchèque, Chine en voiture, moto et drone), avec les 4 types de
+   dégradation et une route saine.
+2. Cliquez sur « Lancer l'inspection » et suivez les 5 étapes (environ 1 minute avec Qwen en local).
+3. Consultez le résultat et téléchargez le rapport PDF ou HTML.
 
 ### API
 
 | Méthode | Route | Description |
 |---|---|---|
-| `POST` | `/api/inspections` | Upload d'une image (multipart, champ `file`). Retourne `{id, status}` |
-| `POST` | `/api/inspections/video` | Upload d'une vidéo MP4/MOV/AVI/WEBM (100 Mo max) |
-| `GET` | `/api/inspections/{id}` | Statut (`pending`, `running`, `done`, `failed`), `current_step` et résultat JSON |
+| `POST` | `/api/inspections` | Upload d'une image (multipart, champ `file`) → `{id, status}` |
+| `POST` | `/api/inspections/video` | Upload d'une vidéo (100 Mo max) |
+| `GET` | `/api/inspections/{id}` | Statut, étape en cours et résultat JSON |
 | `GET` | `/api/inspections/{id}/image` | Image annotée |
 | `GET` | `/api/inspections/{id}/report?format=pdf\|html` | Rapport |
 | `GET` | `/api/inspections` | Historique |
-| `GET` | `/api/health` | Santé (mode, détecteur, nombre de chunks indexés) |
+| `GET` | `/api/health` | Mode, détecteur, modèles, documents indexés |
 
 ```bash
-curl -F "file=@backend/data/samples/road_pothole_transverse.jpg;type=image/jpeg" http://localhost:8000/api/inspections
+curl -F "file=@backend/data/samples/real/Japan_012178.jpg;type=image/jpeg" http://localhost:8000/api/inspections
 ```
 
-### Entraîner YOLO sur RDD2022
+### Ré-entraîner YOLO
 
 ```bash
-pip install -e ".[ml]"
 python scripts/train_yolo.py --convert-voc <xml_rdd2022> datasets/rdd2022/labels/train
-python scripts/train_yolo.py --data datasets/rdd2022 --model yolov8n.pt --epochs 50
+python scripts/train_yolo.py --data datasets/rdd2022 --model yolov8s.pt --epochs 50
 ```
 
-Les poids sont copiés dans `backend/models/best.pt` et utilisés automatiquement au prochain démarrage.
+Les poids obtenus sont copiés dans `backend/models/best.pt` et utilisés au prochain démarrage.
 
 ## Configuration
 
-Toutes les options passent par des variables d'environnement (ou `.env`) ; aucune clé n'est écrite dans le code. Voir [.env.example](.env.example).
+Tout se règle par variables d'environnement ou `.env` ; aucune clé n'est écrite dans le code.
 
 | Variable | Défaut | Rôle |
 |---|---|---|
-| `USE_MOCK_LLM` | `true` | Réponses VLM/LLM simulées et déterministes |
-| `ANTHROPIC_API_KEY` | — | Clé API Claude (ou profil `ant auth login`) |
-| `LLM_PROVIDER` | `claude` | `claude` (API) ou `ollama` (modèles locaux) quand `USE_MOCK_LLM=false` |
-| `VLM_MODEL` / `LLM_MODEL` | `claude-opus-5-5` (Ollama : `qwen2.5vl:3b` / `qwen2.5:7b`) | Modèle de vision / modèle texte |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Adresse du serveur Ollama |
-| `OLLAMA_TIMEOUT_S` | `300` | Délai maximal d'une réponse Ollama (secondes) |
+| `USE_MOCK_LLM` | `true` | Réponses simulées, sans modèle |
+| `LLM_PROVIDER` | `claude` | `ollama` (local) ou `claude` (API) quand `USE_MOCK_LLM=false` |
+| `VLM_MODEL` / `LLM_MODEL` | Ollama : `qwen2.5vl:3b` / `qwen2.5:7b` ; Claude : `claude-opus-5-5` | Modèle de vision / modèle texte |
+| `ANTHROPIC_API_KEY` | — | Clé API Claude |
+| `OLLAMA_BASE_URL` / `OLLAMA_TIMEOUT_S` | `http://localhost:11434` / `300` | Serveur Ollama |
 | `YOLO_WEIGHTS_PATH` | `models/best.pt` | Poids YOLO ; détecteur OpenCV de repli s'ils sont absents |
 | `YOLO_CONF_THRESHOLD` | `0.35` | Seuil de confiance des détections |
-| `VLM_FALLBACK_DETECTION` | `true` | Si le détecteur ne trouve rien, Qwen2.5-VL (Ollama) localise les dégradations ; affichées « détecté par le modèle de vision » |
+| `VLM_FALLBACK_DETECTION` | `true` | Localisation par Qwen2.5-VL quand YOLO ne trouve rien |
 | `VECTORSTORE` | `chroma` | `chroma`, `faiss` ou `memory` |
 | `EMBEDDING_BACKEND` | `auto` | `sentence-transformers` si installé, sinon hachage |
-| `RAG_TOP_K` / `RAG_SCORE_THRESHOLD` | `4` / `0.25` | Recherche documentaire |
+| `RAG_TOP_K` / `RAG_SCORE_THRESHOLD` | `4` / `0.25` | Nombre maximal d'extraits et score minimal |
 | `MAX_EVAL_RETRIES` | `2` | Retours arrière maximum de l'évaluation |
-| `MAX_UPLOAD_MB` | `10` | Taille maximale d'une image |
 
-Les seuils de gravité se règlent sans toucher au code dans [backend/config/severity_rules.yaml](backend/config/severity_rules.yaml).
+Les seuils de gravité se modifient sans toucher au code dans
+[backend/config/severity_rules.yaml](backend/config/severity_rules.yaml).
 
 ## Tests et qualité
 
 ```bash
 cd backend
-pytest --cov=app          # 95 tests, couverture ≈ 93 %
-ruff check app tests scripts && black --check app tests scripts
+pytest                                   # 128 tests (agents, graphe, API, clients LLM simulés)
+ruff check app tests && black --check app tests
 
 cd frontend
-npx ng test --watch=false # 21 tests (Vitest)
+npx ng test --watch=false                # 22 tests (Vitest)
 ```
 
-Tests notables :
+Les tests n'ont besoin ni de GPU, ni d'Ollama, ni de clé API : les modèles sont simulés,
+y compris les réponses réelles problématiques rencontrées avec Qwen (mot chinois, boucle
+« @@@@ », boîtes hors cadre, justification chiffrée fausse).
 
-- `test_evaluation_report.py` provoque volontairement une incohérence : le graphe revient deux fois vers la classification, puis produit un rapport « faible confiance » ; d'autres tests vérifient la récupération après une correction et le retour direct vers le RAG en cas de citation inventée.
-- `test_api.py` : parcours complet image → rapport PDF en mode simulé, validation des uploads (faux fichier, mauvais type, taille), conservation des résultats partiels en cas d'échec d'un agent.
-- `test_rag.py` : la requête « fissure longitudinale gravité élevée » retrouve la bonne fiche ; une requête hors sujet ne renvoie rien.
+## Structure du dépôt
 
-## Choix effectués et écarts au cahier des charges
-
-En cas d'ambiguïté, l'option la plus simple a été retenue :
-
-- **Détecteur de repli OpenCV** : aucun poids RDD2022 pré-entraîné n'est distribué avec le dépôt. Un détecteur heuristique (morphologie OpenCV) sert de modèle de repli pour la démo ; YOLO est utilisé dès que `models/best.pt` existe.
-- **Images d'exemple synthétiques** : générées par `scripts/generate_samples.py` (texture d'enrobé + dégradations dessinées), utilisées par les tests. Pour la démo, préférer les **8 photos réelles** de `backend/data/samples/real/` (partie test de RDD2022, CC BY-SA 4.0, jamais vues par le modèle YOLO à l'entraînement).
-- **Documents RAG rédigés pour la démo** : 5 fiches Markdown non normatives (fissures, nids-de-poule, faïençage, affaissement, orniérage), marquées comme telles. Leurs délais et seuils sont indicatifs.
-- **Embeddings par hachage** par défaut quand sentence-transformers n'est pas installé : déterministes et instantanés, mais sans compréhension des synonymes.
-- **Évaluation déterministe** : les 5 contrôles sont des règles (reproductibles et testables) plutôt qu'un appel LLM.
-- **PDF** : WeasyPrint quand ses bibliothèques système sont présentes (image Docker), sinon repli automatique sur xhtml2pdf (Windows).
-- **Tests frontend avec Vitest** (lanceur par défaut d'Angular 21, API compatible Jest) plutôt que Karma.
-- **Appels Claude** : `output_config.effort = "low"` (tâches courtes) et repli serveur `fallbacks="default"` activé en cas de refus d'un classifieur de sécurité.
+```
+backend/
+  app/agents/        les 5 agents + règles de gravité
+  app/graph/         état partagé et graphe LangGraph
+  app/vision/        détecteurs (YOLO, OpenCV), prétraitement, clients VLM (Claude, Ollama, mock)
+  app/rag/           découpage, embeddings, base vectorielle
+  app/reports/       modèle Jinja2 et génération PDF
+  config/            severity_rules.yaml
+  data/docs/         fiches techniques (base du RAG)
+  data/samples/      images synthétiques (tests) et photos réelles (real/)
+  scripts/           ingestion des documents, génération d'exemples, entraînement YOLO
+  tests/
+frontend/            application Angular (upload, suivi, résultat, historique)
+docs/                architecture et captures d'écran
+```
 
 ## Limites connues
 
-- Le détecteur de repli est calibré sur des vues plongeantes nettes ; sur des photos réelles, entraînez YOLO sur RDD2022.
-- Les mesures sont en pixels : sans calibration (échelle, altitude), elles ne donnent pas de dimensions réelles. Les seuils de gravité sont donc relatifs à l'image.
-- Pas d'authentification ni de multi-utilisateurs (hors périmètre v1) ; ne pas exposer l'API publiquement en l'état.
-- Les tâches de fond tournent dans le processus FastAPI : une inspection en cours est marquée « échec » si le serveur redémarre.
-- La vidéo est analysée à cadence fixe (1 image/s, 12 images max par défaut), sans détection de changement de scène ni déduplication des anomalies vues sur plusieurs images.
+- **Fissures fines et vues de drone** : YOLO en manque une partie (≈ 55 % de mAP sur les fissures).
+- **Qwen2.5-VL 3B** est un petit modèle : il décrit souvent le revêtement comme du « béton » et
+  sa localisation de repli est fiable surtout pour les défauts évidents (nids-de-poule).
+- **Mesures en pixels** : sans calibration (échelle, altitude), les seuils de gravité sont relatifs à l'image.
+- **Fiches techniques rédigées pour la démo** : 5 fiches non normatives, délais indicatifs.
+- **Pas d'authentification** : ne pas exposer l'API publiquement en l'état.
+- Les analyses tournent dans le processus FastAPI : une inspection en cours échoue si le serveur redémarre.
+
+## Crédits et licences
+
+- Photos de `backend/data/samples/real/` : jeu de données **RDD2022** (Arya et al., 2022),
+  licence **CC BY-SA 4.0**, détail dans [SOURCES.md](backend/data/samples/real/SOURCES.md).
+- Poids YOLO : [dronefreak/rdd2022-yolov8s](https://huggingface.co/dronefreak/rdd2022-yolov8s),
+  licence AGPL-3.0, téléchargés séparément (non inclus dans le dépôt).
+- Modèles Qwen2.5 et Qwen2.5-VL : Alibaba Cloud, distribués via Ollama.

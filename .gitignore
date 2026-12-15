@@ -32,3 +32,6 @@ frontend/coverage/
 Thumbs.db
 .vscode/
 .idea/
+
+# Configuration locale de Claude Code
+.claude/
