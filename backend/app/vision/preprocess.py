@@ -77,13 +77,12 @@ def encode_jpeg(image: np.ndarray, quality: int = 85) -> bytes:
 
 def crack_mask(gray: np.ndarray) -> np.ndarray:
     """Masque binaire des structures fines et sombres (fissures) via black-hat."""
+    smoothed = cv2.medianBlur(gray, 5)  # atténue le grain de l'enrobé
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
-    blackhat = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel)
-    blackhat = cv2.GaussianBlur(blackhat, (3, 3), 0)
-    _, mask = cv2.threshold(blackhat, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    # Filtrage des seuils trop bas (texture uniforme) : on impose un minimum absolu.
-    mask[blackhat < 25] = 0
-    return mask
+    blackhat = cv2.morphologyEx(smoothed, cv2.MORPH_BLACKHAT, kernel)
+    # Seuil adaptatif : nettement au-dessus de la texture, avec un minimum absolu.
+    threshold = max(25.0, float(blackhat.mean()) + 3.0 * float(blackhat.std()))
+    return (blackhat > threshold).astype(np.uint8) * 255
 
 
 def skeletonize(mask: np.ndarray) -> np.ndarray:

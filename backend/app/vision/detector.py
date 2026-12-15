@@ -57,6 +57,7 @@ class HeuristicDetector:
         potholes, pothole_mask = self._detect_potholes(gray)
         cracks = self._detect_cracks(gray, pothole_mask)
         detections = [d for d in potholes + cracks if d.confidence >= self.conf_threshold]
+        detections = _suppress_contained(detections)
         detections.sort(key=lambda d: (d.bbox[1], d.bbox[0]))
         logger.debug(
             "heuristic_detections",
@@ -132,6 +133,28 @@ class HeuristicDetector:
             confidence = float(np.clip(0.4 + 0.5 * min(span / (0.4 * diagonal), 1.0), 0.0, 0.92))
             results.append(RawDetection(label, round(confidence, 3), (x, y, x + w, y + h)))
         return results
+
+
+def _overlap_ratio(inner: tuple[int, int, int, int], outer: tuple[int, int, int, int]) -> float:
+    """Part de la boîte `inner` recouverte par `outer`."""
+    x1, y1 = max(inner[0], outer[0]), max(inner[1], outer[1])
+    x2, y2 = min(inner[2], outer[2]), min(inner[3], outer[3])
+    intersection = max(0, x2 - x1) * max(0, y2 - y1)
+    area = max(1, (inner[2] - inner[0]) * (inner[3] - inner[1]))
+    return intersection / area
+
+
+def _suppress_contained(detections: list[RawDetection]) -> list[RawDetection]:
+    """Supprime les fissures isolées incluses dans une zone de faïençage ou un nid-de-poule."""
+    zones = [d for d in detections if d.label in {"alligator_crack", "pothole"}]
+    kept: list[RawDetection] = []
+    for det in detections:
+        if det.label in {"longitudinal_crack", "transverse_crack"} and any(
+            _overlap_ratio(det.bbox, zone.bbox) > 0.6 for zone in zones
+        ):
+            continue
+        kept.append(det)
+    return kept
 
 
 def build_detector(settings: Settings) -> Detector:
