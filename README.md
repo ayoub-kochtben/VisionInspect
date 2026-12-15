@@ -70,6 +70,8 @@ docker compose up --build
 - Interface : <http://localhost:8080>
 - API et documentation OpenAPI : <http://localhost:8000/docs>
 
+Si un port est déjà occupé : `FRONTEND_PORT=8081 BACKEND_PORT=8001 docker compose up --build`.
+
 Par défaut, l'image backend est légère (mode simulé, détecteur OpenCV, embeddings par hachage). Pour inclure YOLO et sentence-transformers (torch CPU, image d'environ 2 Go) :
 
 ```bash
