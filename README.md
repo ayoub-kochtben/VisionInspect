@@ -220,20 +220,4 @@ frontend/            Angular application (upload, tracking, result, history)
 docs/                architecture and screenshots
 ```
 
-## Known limitations
 
-- **Thin cracks and drone views**: YOLO misses some of them (≈ 55 % mAP on cracks).
-- **Qwen2.5-VL 3B** is a small model: it often describes the surface as « concrete » and its
-  fallback localization is reliable mainly for obvious defects (potholes).
-- **Measurements in pixels**: without calibration (scale, altitude), severity thresholds are relative to the image.
-- **Technical sheets written for the demo**: 5 non-normative sheets (in French), indicative deadlines.
-- **No authentication**: do not expose the API publicly as is.
-- Analyses run inside the FastAPI process: an ongoing inspection fails if the server restarts.
-
-## Credits and licenses
-
-- Photos in `backend/data/samples/real/`: **RDD2022** dataset (Arya et al., 2022),
-  **CC BY-SA 4.0** license, details in [SOURCES.md](backend/data/samples/real/SOURCES.md).
-- YOLO weights: [dronefreak/rdd2022-yolov8s](https://huggingface.co/dronefreak/rdd2022-yolov8s),
-  AGPL-3.0 license, downloaded separately (not included in the repository).
-- Qwen2.5 and Qwen2.5-VL models: Alibaba Cloud, distributed via Ollama.
